@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+backend/.venv/
+.pytest_cache/
+
+# runtime data
+backend/data/
+backend/ml_models/
+backend/server.log
+backend/tests/_data/
+backend/tests/_models/
+
+# editor / os
+.DS_Store
+.idea/
+.vscode/

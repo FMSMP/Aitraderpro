@@ -1,0 +1,4 @@
+# PostgreSQL adapter (optional — install for production deployment)
+psycopg2-binary>=2.9
+# Redis cache client (optional)
+redis>=5.0
