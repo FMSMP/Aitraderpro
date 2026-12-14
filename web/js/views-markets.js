@@ -19,10 +19,7 @@ window.ViewsMarkets = (function () {
         wireDashboard(el, d, load);
         const vals = d.equity_curve.map(p => p.equity).filter(v => v != null);
         const cv = el.querySelector('#dash-curve');
-        if (cv && vals.length >= 3) {
-          const rk = Charts.register('dash-curve', () => Charts.line(cv, vals, { baseline: d.wallet.initial_capital }));
-          Charts.line(cv, vals, { baseline: d.wallet.initial_capital });
-        }
+        if (cv && vals.length >= 3) Charts.line(cv, vals, { baseline: d.wallet.initial_capital });
       } catch (e) {
         box.innerHTML = '';
         box.appendChild(UI.errorBanner(API.errorFa(e), load));
@@ -31,9 +28,30 @@ window.ViewsMarkets = (function () {
 
     el.innerHTML = `
       <div class="page-head"><h1>داشبورد و وضعیت بازارها</h1><span id="dash-updated"></span></div>
+      ${modeBanner()}
       <div id="dash-body">${UI.loading()}</div>`;
+    const bx = el.querySelector('#mode-x');
+    if (bx) bx.addEventListener('click', () => { API.safeSet('aitrader_banner_off', '1'); el.querySelector('.mode-banner').remove(); });
     await load();
     timer = setInterval(load, 30000);
+  }
+
+  function modeBanner() {
+    if (API.mode !== 'local' || API.safeGet('aitrader_banner_off') === '1') return '';
+    return `<div class="mode-banner" role="note"><div>
+      <b>حالت مستقل (بدون سرور):</b> همه‌چیز داخل مرورگر شما اجرا می‌شود و کیف پول مجازی، معاملات و ربات‌ها روی همین دستگاه ذخیره می‌شوند.
+      قیمت رمزارزها و PAXG از Binance، فارکس از بانک مرکزی اروپا (ECB) و بقیه بازارها <b>شبیه‌سازی‌شده</b> (با برچسب قرمز) هستند.
+      ربات‌ها فقط تا وقتی این صفحه باز است کار می‌کنند. برای اجرای ۲۴ ساعته، Backend را نصب و در «تنظیمات» وصل کنید.
+      </div><button class="x" id="mode-x" aria-label="بستن">×</button></div>`;
+  }
+
+  function tickerHtml(d) {
+    const picks = [];
+    (d.movers || []).forEach(m => (m.top || []).slice(0, 2).forEach(a => picks.push(a)));
+    if (!picks.length) return '';
+    return `<div class="ticker" aria-label="نوار قیمت">${picks.map(a => `
+      <a href="#/asset/${a.market}/${esc(a.symbol)}"><span class="t-sym">${esc(a.display || a.symbol)}</span>
+      <span class="t-px">${F.price(a.price)}</span>${UI.pctBadge(a.change_24h)}</a>`).join('')}</div>`;
   }
 
   function dashboardHtml(d) {
@@ -41,6 +59,7 @@ window.ViewsMarkets = (function () {
     const pnlCls = (w.total_pnl || 0) >= 0 ? 'up' : 'down';
     const dayCls = (w.daily_pnl || 0) >= 0 ? 'up' : 'down';
     return `
+    ${tickerHtml(d)}
     <div class="grid g2">
       <div class="card hero">
         <div class="dim small">موجودی کل حساب آزمایشی</div>
@@ -81,7 +100,7 @@ window.ViewsMarkets = (function () {
         <a class="card mini ${s.type === 'buy' ? 'b-buy' : s.type === 'sell' ? 'b-sell' : ''}" href="#/asset/${s.market}/${s.symbol}">
           <div class="row between">${UI.typeBadge(s.type)} <b>${esc(F.pair(s.symbol, s.market))}</b></div>
           <div class="small dim">ورود ${F.price(s.entry)} • کیفیت ${F.num(s.quality, 0)}</div>
-          <div class="small">${UI.marketStatus(null)} ${esc(F.tf(s.timeframe))} • R/R ${s.rr ?? '—'}</div>
+          <div class="small">${esc(F.tf(s.timeframe))} • R/R ${s.rr ?? '—'}</div>
         </a>`).join('')}</div>`}
     </div>
 
@@ -138,25 +157,25 @@ window.ViewsMarkets = (function () {
         API.stamp('overview');
         const block = d.markets[mk] || { open: false, status: '', assets: [] };
         el.querySelector('#mk-tabs').innerHTML = TABS.map(t =>
-          `<a class="tab ${t === mk ? 'active' : ''}" href="#/market/${t}">${F.market(t)}</a>`).join('');
+          `<a class="tab ${t === mk ? 'active' : ''}" href="#/market/${t}" ${t === mk ? 'aria-current="page"' : ''}>${F.market(t)}</a>`).join('');
         el.querySelector('#mk-status').innerHTML =
           UI.marketStatus(block.open, block.status) + ' ' + UI.dataBadge('') +
           `<span class="stamp">آخرین به‌روزرسانی: ${F.time(new Date().toISOString())}</span>`;
         const body = el.querySelector('#mk-body');
         body.innerHTML = `
-          <div class="tbl-wrap"><div class="tbl-wrap"><table class="tbl">
+          <div class="tbl-wrap"><table class="tbl">
             <thead><tr><th>دارایی</th><th>قیمت</th><th>تغییر ۲۴س</th><th>به‌روزرسانی</th><th></th></tr></thead>
             <tbody>${block.assets.map(a => `
               <tr>
                 <td><a class="link" href="#/asset/${a.market || mk}/${a.symbol}"><b>${esc(a.display || a.symbol)}</b><div class="dim small">${esc(a.name || '')}</div></a></td>
-                <td>${F.price(a.price)} ${a.simulated ? '<span class="badge sim">شبیه‌سازی</span>' : ''}</td>
+                <td>${F.price(a.price)} ${a.simulated ? '<span class="badge sim" title="این قیمت از منبع واقعی نیست">شبیه‌سازی</span>' : ''}</td>
                 <td>${UI.pctBadge(a.change_24h)}</td>
                 <td class="dim small">${F.ago(a.updated_at)}</td>
                 <td class="row gap8">
-                  <button class="btn small buy" data-side="buy" data-sym="${esc(a.symbol)}">خرید</button>
-                  <button class="btn small sell" data-side="sell" data-sym="${esc(a.symbol)}">فروش</button>
+                  <button class="btn small buy" data-side="buy" data-sym="${esc(a.symbol)}" ${a.open === false ? 'disabled title="بازار بسته است"' : ''}>خرید</button>
+                  <button class="btn small sell" data-side="sell" data-sym="${esc(a.symbol)}" ${a.open === false ? 'disabled title="بازار بسته است"' : ''}>فروش</button>
                 </td>
-              </tr>`).join('')}</tbody></table></div></div>`;
+              </tr>`).join('')}</tbody></table></div>`;
         body.querySelectorAll('button[data-side]').forEach(b => b.addEventListener('click', async () => {
           let cash = null;
           try { cash = (await API.get('/api/wallet')).cash; } catch (_) {}
@@ -224,14 +243,15 @@ window.ViewsMarkets = (function () {
       <div id="as-body">${UI.loading()}</div>`;
 
     await loadDetail();
-    cleanup.push(() => {});
+    const refresher = setInterval(() => { if (document.visibilityState === 'visible' && !document.querySelector('.modal-wrap')) loadDetail(); }, 45000);
+    cleanup.push(() => clearInterval(refresher));
 
     function assetHtml(d, tfv) {
       const ai = d.ai || {};
       const ind = d.indicators || {};
       const up = (d.change_24h || 0) >= 0;
       const t = ai.trend || {};
-      const dirFa = t.direction === 'up' ? 'صعودی' : t.direction === 'down' ? 'نزولی' : 'بی‌رون';
+      const dirFa = t.direction === 'up' ? 'صعودی' : t.direction === 'down' ? 'نزولی' : 'بدون روند';
       const dirCls = t.direction === 'up' ? 'up' : t.direction === 'down' ? 'down' : '';
       const ml = ai.ml || {};
       const mtf = ai.mtf || {};

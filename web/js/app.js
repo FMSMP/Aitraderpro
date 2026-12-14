@@ -1,4 +1,4 @@
-/* AI Trader Pro — app shell: router, nav, connection status, clock */
+/* AI Trader Pro — app shell: router, nav, connection status, clock, theme */
 (function () {
   const NAV = [
     ['dashboard', 'داشبورد و وضعیت بازارها', 'dash'],
@@ -16,63 +16,65 @@
     ['reports', 'گزارش سود و زیان', 'report'],
     ['settings', 'تنظیمات و مدیریت ریسک', 'settings'],
   ];
+  const MARKETS = ['crypto', 'gold', 'forex', 'stocks'];
 
   const cleanupFns = [];
-  function clearCleanup() { while (cleanupFns.length) { try { cleanupFns.pop()(); } catch (_) {} } }
+  function clearCleanup() { while (cleanupFns.length) { try { cleanupFns.pop()(); } catch (_) { /* ignore */ } } }
 
-  function route() {
+  function viewFor(key, parts) {
+    const params = {};
+    if (key.startsWith('asset/')) {
+      params.market = MARKETS.includes(parts[1]) ? parts[1] : 'crypto';
+      params.symbol = decodeURIComponent(parts.slice(2).join('/') || 'BTCUSDT');
+      return { fn: ViewsMarkets.asset, params, title: params.symbol, navKey: '' };
+    }
+    const hit = NAV.find(n => n[0] === key);
+    if (!hit) return null;
+    const map = {
+      dashboard: ViewsMarkets.dashboard, analysis: ViewsTools.analysis, signals: ViewsTrading.signals, bots: ViewsTrading.bots,
+      wallet: ViewsTrading.wallet, history: ViewsTrading.history, news: ViewsTools.news, backtest: ViewsTools.backtest,
+      reports: ViewsTools.reports, settings: ViewsTools.settings,
+    };
+    let fn = map[key];
+    if (key.startsWith('market/')) { fn = ViewsMarkets.market; params.market = parts[1]; }
+    return { fn, params, title: hit[1], navKey: key };
+  }
+
+  let routeToken = 0;
+  async function route() {
     const h = location.hash.replace(/^#\/?/, '') || 'dashboard';
     const parts = h.split('/');
-    let key = parts.join('/');
-    let fn = null, title = 'داشبورد';
-    const params = {};
-
-    if (key.startsWith('asset/')) {
-      fn = ViewsMarkets.asset;
-      params.market = parts[1] || 'crypto';
-      params.symbol = parts[2] || 'BTCUSDT';
-      title = params.symbol;
-      key = 'asset';
-    } else {
-      const hit = NAV.find(n => n[0] === key);
-      if (!hit) { location.hash = '#/dashboard'; return; }
-      title = hit[1];
-      if (key.startsWith('market/')) { fn = ViewsMarkets.market; params.market = parts[1]; }
-      else if (key === 'dashboard') fn = ViewsMarkets.dashboard;
-      else if (key === 'analysis') fn = ViewsTools.analysis;
-      else if (key === 'signals') fn = ViewsTrading.signals;
-      else if (key === 'bots') fn = ViewsTrading.bots;
-      else if (key === 'wallet') fn = ViewsTrading.wallet;
-      else if (key === 'history') fn = ViewsTrading.history;
-      else if (key === 'news') fn = ViewsTools.news;
-      else if (key === 'backtest') fn = ViewsTools.backtest;
-      else if (key === 'reports') fn = ViewsTools.reports;
-      else if (key === 'settings') fn = ViewsTools.settings;
-    }
+    const v = viewFor(parts.join('/'), parts);
+    if (!v) { location.hash = '#/dashboard'; return; }
 
     clearCleanup();
-    document.title = title + ' — AI Trader Pro';
-    document.getElementById('page-title').textContent = title;
+    const token = ++routeToken;
+    document.title = v.title + ' — AI Trader Pro';
     const main = document.getElementById('main');
-    main.innerHTML = '';
-    main.className = 'view';
-    try {
-      fn(main, params, cleanupFns);
-    } catch (e) {
-      main.innerHTML = '';
-      main.appendChild(UI.errorBanner('خطای نمایش صفحه: ' + (e.message || e), () => route()));
-    }
-    // active nav
-    document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('active', a.dataset.key === (key === 'asset' ? '' : key)));
-    // close mobile drawer on navigation
+    // every navigation gets its own container, so a slow request from a previous page can never paint over the new one
+    const page = document.createElement('div');
+    page.className = 'page';
+    main.replaceChildren(page);
+    document.querySelectorAll('#nav a').forEach(a => {
+      const on = a.dataset.key === v.navKey;
+      a.classList.toggle('active', on);
+      if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
     document.body.classList.remove('drawer-open');
     window.scrollTo({ top: 0 });
+    try {
+      await v.fn(page, v.params, cleanupFns);
+    } catch (e) {
+      if (token !== routeToken) return;
+      page.innerHTML = '';
+      page.appendChild(UI.errorBanner('خطای نمایش صفحه: ' + ((e && e.message) || e), () => route()));
+    }
+    main.focus({ preventScroll: true });
   }
 
   function buildNav() {
-    const nav = document.getElementById('nav');
-    nav.innerHTML = NAV.map(([key, label, icon]) =>
-      `<a href="#/${key}" data-key="${key}"><svg class="ic"><use href="#i-${icon}"/></svg><span>${label}</span></a>`).join('');
+    document.getElementById('nav').innerHTML = NAV.map(([key, label, icon]) =>
+      `<a href="#/${key}" data-key="${key}"><svg class="ic" aria-hidden="true"><use href="#i-${icon}"/></svg><span>${label}</span></a>`).join('');
   }
 
   function clockTick() {
@@ -81,30 +83,66 @@
   }
 
   function connDot(ok) {
-    const el = document.getElementById('conn-dot');
-    const label = document.getElementById('conn-label');
+    const el = document.getElementById('conn-dot'), label = document.getElementById('conn-label');
     if (!el) return;
     el.className = 'conn-dot ' + (ok ? 'ok' : 'err');
-    label.textContent = ok ? 'متصل به سرور' : 'قطع اتصال — Backend در دسترس نیست';
-    document.title = document.title; // keep
+    if (API.state.mode === 'local') label.textContent = ok ? 'حالت مستقل (داخل مرورگر)' : 'خطا در موتور محلی';
+    else label.textContent = ok ? 'متصل به سرور' : 'قطع اتصال — Backend در دسترس نیست';
   }
 
-  function boot() {
-    if (localStorage.getItem('aitrader_light') === '1') document.body.classList.add('light');
+  function applyTheme(light) {
+    document.body.classList.toggle('light', light);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', light ? '#f4f6fa' : '#0b0f17');
+    document.dispatchEvent(new CustomEvent('atp-theme'));
+  }
+
+  // trades closed by TP/SL, bot halts, etc. while the page is open (standalone engine)
+  document.addEventListener('atp-event', ev => {
+    const d = ev.detail || {};
+    if (d.type === 'trade_close' && d.pos && ['tp', 'sl', 'max_hold', 'bot_signal'].includes(d.pos.close_reason)) {
+      UI.toast(`${F.pair(d.pos.symbol, d.pos.market)} بسته شد (${F.reason(d.pos.close_reason)}) — ${F.money(d.pos.pnl)}`, d.pos.pnl >= 0 ? 'ok' : 'err');
+    } else if (d.type === 'trade_open' && d.pos && d.pos.bot_id) {
+      UI.toast(`ربات معامله باز کرد: ${F.side(d.pos.side)} ${F.pair(d.pos.symbol, d.pos.market)}`, 'ok');
+    } else if (d.type === 'bot_halt') {
+      UI.toast(`ربات «${d.bot.name}» متوقف شد: ${d.reason}`, 'err');
+    }
+  });
+
+  async function boot() {
+    const stored = API.safeGet('aitrader_light');
+    const prefLight = stored === null ? !!(window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches) : stored === '1';
+    applyTheme(prefLight);
     buildNav();
     clockTick();
     setInterval(clockTick, 1000);
     API.onStatus(connDot);
+    document.getElementById('main').innerHTML = UI.loading('در حال آماده‌سازی…');
+    await API.init();
     API.startHealthLoop();
     connDot(API.state.online === true);
     window.addEventListener('hashchange', route);
-    route();
-    // footer version
-    API.health();
+    await route();
+    document.getElementById('theme-btn').addEventListener('click', () => {
+      const light = !document.body.classList.contains('light');
+      API.safeSet('aitrader_light', light ? '1' : '0');
+      applyTheme(light);
+    });
+    // refresh the whole page when a trade is opened from a modal
+    document.addEventListener('atp-refresh', () => { if (/wallet|dashboard|history/.test(location.hash)) route(); });
+    window.addEventListener('beforeunload', () => { try { if (window.Local) Local.flush(); } catch (_) { /* ignore */ } });
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      navigator.serviceWorker.register('sw.js').catch(() => { /* offline shell is optional */ });
+    }
   }
 
-  document.addEventListener('DOMContentLoaded', boot);
-  document.getElementById('menu-btn').addEventListener('click', () => {
-    document.body.classList.toggle('drawer-open');
+  document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('menu-btn').addEventListener('click', () => {
+      const open = document.body.classList.toggle('drawer-open');
+      document.getElementById('menu-btn').setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    document.getElementById('backdrop').addEventListener('click', () => document.body.classList.remove('drawer-open'));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') document.body.classList.remove('drawer-open'); });
+    boot();
   });
 })();

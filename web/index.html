@@ -5,14 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="AI Trader Pro — پلتفرم تحلیل هوشمند و معاملات آزمایشی در بازار ارز دیجیتال، طلا، فارکس و سهام (فقط پول مجازی)">
   <meta name="theme-color" content="#0b0f17">
+  <meta name="color-scheme" content="dark light">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="AI Trader Pro — معامله‌گر هوشمند چندبازاری">
+  <meta property="og:description" content="تحلیل هوشمند، سیگنال، ربات نوسان‌گیر و بک‌تست با پول مجازی — ارز دیجیتال، طلا، فارکس و سهام">
+  <meta property="og:locale" content="fa_IR">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/favicon.svg">
   <title>AI Trader Pro — معامله‌گر هوشمند چندبازاری</title>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+<a class="skip" href="#main">پرش به محتوای اصلی</a>
+<noscript><div class="notice danger" style="margin:16px">برای استفاده از AI Trader Pro باید جاوااسکریپت مرورگر فعال باشد.</div></noscript>
 
 <header class="hdr">
-  <button id="menu-btn" class="icon-btn" aria-label="منو">
+  <button id="menu-btn" class="icon-btn" aria-label="منو" aria-controls="nav" aria-expanded="false">
     <svg class="ic"><use href="#i-menu"/></svg>
   </button>
   <a class="brand" href="#/dashboard">
@@ -44,24 +53,28 @@
   </a>
   <div class="hdr-left">
     <span id="hdr-clock" class="clock"></span>
-    <div class="conn"><span id="conn-dot" class="conn-dot"></span><span id="conn-label" class="small dim">در حال بررسی اتصال…</span></div>
+    <div class="conn" role="status" aria-live="polite"><span id="conn-dot" class="conn-dot"></span><span id="conn-label" class="small dim">در حال بررسی اتصال…</span></div>
+    <button id="theme-btn" class="icon-btn show" aria-label="تغییر تم روشن/تیره" title="تغییر تم">
+      <svg class="ic" aria-hidden="true"><use href="#i-theme"/></svg>
+    </button>
   </div>
 </header>
 
 <div class="layout">
-  <aside class="nav" id="nav"></aside>
-  <main id="main" class="view"></main>
+  <aside class="nav" id="nav" aria-label="منوی اصلی"></aside>
+  <main id="main" class="view" tabindex="-1"></main>
 </div>
+<div id="backdrop" class="backdrop"></div>
 
 <footer class="ftr">
-  <div>AI Trader Pro — نسخه وب ۱٫۰٫۰ • معاملات فقط آزمایشی با پول مجازی؛ هیچ سفارش واقعی، واریز یا برداشتی انجام نمی‌شود.</div>
-  <div class="dim small">قیمت کریپتو: Bitpin • طلا/فارکس/سهام: Yahoo Finance • تحلیل‌ها توصیه سرمایه‌گذاری نیست و هیچ تضمین سودی وجود ندارد.</div>
+  <div>AI Trader Pro — نسخه ۲٫۰ • معاملات فقط آزمایشی با پول مجازی؛ هیچ سفارش واقعی، واریز یا برداشتی انجام نمی‌شود.</div>
+  <div class="dim small">منابع داده: Binance (رمزارز و PAXG) • ECB/Frankfurter (فارکس) • سایر بازارها در حالت مستقل شبیه‌سازی‌شده و دارای برچسب «شبیه‌سازی» هستند • تحلیل‌ها توصیه سرمایه‌گذاری نیست و هیچ تضمین سودی وجود ندارد.</div>
 </footer>
 
-<div id="page-title" hidden></div>
 
 <!-- icon sprite -->
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18" stroke-width="2" stroke-linecap="round"/></symbol>
   <symbol id="i-dash" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></symbol>
   <symbol id="i-coins" viewBox="0 0 24 24"><circle cx="9" cy="9" r="6"/><circle cx="15" cy="15" r="6"/><path d="M15 12.5v5M12.8 14.6h4.4"/></symbol>
@@ -80,6 +93,9 @@
 </svg>
 
 <script defer src="js/format.js"></script>
+<script defer src="js/data.js"></script>
+<script defer src="js/indicators.js"></script>
+<script defer src="js/engine.js"></script>
 <script defer src="js/api.js"></script>
 <script defer src="js/charts.js"></script>
 <script defer src="js/ui.js"></script>

@@ -43,6 +43,7 @@ window.ViewsTrading = (function () {
         <div class="mt8">${UI.qualityBar(s.quality)}</div>
         ${s.reasons && s.reasons.length ? `<details class="mt8"><summary class="small">دلیل صدور سیگنال (${F.num(s.reasons.length, 0)} مورد) ▾</summary>
           ${s.reasons.map(r => `<div class="small dim">• ${esc(r)}</div>`).join('')}</details>` : ''}
+        ${s.simulated ? '<div class="mt8"><span class="badge sim">داده شبیه‌سازی — فقط آموزشی</span></div>' : ''}
         ${s.ml_note ? `<div class="dim small mt8">🤖 ${esc(s.ml_note)}</div>` : ''}
         ${(s.type === 'buy' || s.type === 'sell') && s.status === 'active' ? `
         <button class="btn ${s.type === 'buy' ? 'buy' : 'sell'} mt8" data-exec="${s.id}">اجرای سیگنال به‌صورت معامله آزمایشی</button>` : ''}
@@ -62,7 +63,7 @@ window.ViewsTrading = (function () {
     }
 
     el.innerHTML = `
-      <div class="page-head"><h1>سیگنال‌های خرید و فروش</h1><span class="stamp">موتور سیگنال با داده واقعی بازار کار می‌کند.</span></div>
+      <div class="page-head"><h1>سیگنال‌های خرید و فروش</h1><span class="stamp">موتور سیگنال با داده بازار کار می‌کند؛ سیگنال‌های مبتنی بر داده شبیه‌سازی دارای برچسب‌اند.</span></div>
       <div class="row between wrap">
         <div class="row gap8" id="sg-filters">
           ${[['active', 'فعال'], ['buy', 'خرید'], ['sell', 'فروش'], ['all', 'همه']].map(([k, t]) =>
@@ -133,7 +134,7 @@ window.ViewsTrading = (function () {
         API.stamp('bots');
         box.innerHTML = `
           ${d.emergency_stop ? `<div class="notice danger">⛔ حالت توقف اضطراری فعال است؛ برای شروع دوباره آن را غیرفعال کنید. <button class="btn small" id="bt-clear">غیرفعال‌سازی حالت اضطراری</button></div>` : ''}
-          ${(d.bots || []).length === 0 ? '<div class="card center dim">هنوز رباتی نساخته‌اید — با دکمه «ربات جدید» اولین ربات نوسان‌گیر خود را بسازید. ربات‌ها روی سرور اجرا می‌شوند و به روشن بودن این صفحه وابسته نیستند.</div>' :
+          ${(d.bots || []).length === 0 ? '<div class="card center dim">هنوز رباتی نساخته‌اید — با دکمه «ربات جدید» اولین ربات نوسان‌گیر خود را بسازید. ' + (API.mode === 'local' ? 'در حالت مستقل ربات‌ها فقط تا وقتی این صفحه باز است اجرا می‌شوند.' : 'ربات‌ها روی سرور اجرا می‌شوند و به روشن بودن این صفحه وابسته نیستند.') + '</div>' :
           (d.bots || []).map(botCard).join('')}`;
         wire(el, load, d);
       } catch (e) {
@@ -256,7 +257,7 @@ window.ViewsTrading = (function () {
         const on = sw.checked;
         try {
           await API.post(`/api/bots/${sw.dataset.toggle}/${on ? 'start' : 'stop'}`);
-          UI.toast(on ? 'ربات فعال شد و شبانه‌روزی بازارها را بررسی می‌کند' : 'ربات متوقف شد', 'ok');
+          UI.toast(on ? (API.mode === 'local' ? 'ربات فعال شد؛ تا وقتی این تب باز است بازارها را بررسی می‌کند' : 'ربات فعال شد و شبانه‌روزی بازارها را بررسی می‌کند') : 'ربات متوقف شد', 'ok');
         } catch (e) { UI.toast(API.errorFa(e), 'err'); sw.checked = !on; }
       }));
       el.querySelectorAll('button[data-edit]').forEach(b => b.addEventListener('click', () => {
@@ -282,7 +283,7 @@ window.ViewsTrading = (function () {
     el.innerHTML = `
       <div class="page-head">
         <h1>ربات نوسان‌گیری خودکار</h1>
-        <span class="stamp">ربات‌ها روی سرور اجرا می‌شوند و به روشن بودن دستگاه وابسته نیستند.</span>
+        <span class="stamp">${API.mode === 'local' ? 'حالت مستقل: ربات‌ها فقط تا وقتی این تب باز است کار می‌کنند.' : 'ربات‌ها روی سرور اجرا می‌شوند و به روشن بودن دستگاه وابسته نیستند.'}</span>
       </div>
       <div class="row between wrap">
         <div class="dim small">سبک‌ها: اسکالپ، معاملات روزانه، سوینگ — هر ربات با سرمایه و ریسک مستقل</div>
@@ -390,7 +391,7 @@ window.ViewsTrading = (function () {
     }
 
     el.innerHTML = `
-      <div class="page-head"><h1>کیف پول و سرمایه مجازی</h1><span class="stamp">همه اعداد از موتور شبیه‌سازی سرور می‌آیند.</span></div>
+      <div class="page-head"><h1>کیف پول و سرمایه مجازی</h1><span class="stamp">${API.mode === 'local' ? 'همه اعداد از موتور شبیه‌سازی داخل مرورگر شما می‌آیند.' : 'همه اعداد از موتور شبیه‌سازی سرور می‌آیند.'}</span></div>
       <div id="wl-body">${UI.loading()}</div>`;
     await load();
   }
@@ -438,10 +439,7 @@ window.ViewsTrading = (function () {
 
     el.querySelector('#hs-csv').addEventListener('click', async () => {
       try {
-        const base = API.base();
-        const res = await fetch(base + '/api/reports/trades.csv?period=monthly');
-        if (!res.ok) throw new Error('http ' + res.status);
-        const text = await res.text();
+        const text = await API.text('/api/reports/trades.csv?period=monthly');
         const blob = new Blob(['\ufeff' + text.replace(/^\ufeff/, '')], { type: 'text/csv;charset=utf-8' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);

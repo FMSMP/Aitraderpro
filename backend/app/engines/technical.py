@@ -160,12 +160,12 @@ def classify_regime(trend: dict, vol: dict, adx: float) -> str:
 REGIME_FA = {
     "trend_up": "بازار رونددار صعودی",
     "trend_down": "بازار رونددار نزولی",
-    "range": "بازار رنج (بی‌رون)",
+    "range": "بازار رنج (بدون روند)",
     "volatile": "بازار پرنوسان و پرریسک",
     "quiet": "بازار کم‌نوسان",
 }
 
-TF_DIR_FA = {"up": "صعودی", "down": "نزولی", "range": "بی‌رون"}
+TF_DIR_FA = {"up": "صعودی", "down": "نزولی", "range": "بدون روند"}
 
 
 def multi_timeframe(trends_by_tf: dict[str, str]) -> dict:

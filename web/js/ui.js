@@ -8,6 +8,7 @@ window.UI = (function () {
   function toast(msg, kind) {
     let host = document.getElementById('toast-host');
     if (!host) { host = document.createElement('div'); host.id = 'toast-host'; document.body.appendChild(host); }
+    host.setAttribute('role', 'status'); host.setAttribute('aria-live', 'polite');
     const el = document.createElement('div');
     el.className = 'toast ' + (kind || '');
     el.textContent = msg;
@@ -18,12 +19,24 @@ window.UI = (function () {
 
   function modal(html, opts) {
     const wrap = document.createElement('div');
+    const prevFocus = document.activeElement;
     wrap.className = 'modal-wrap';
-    wrap.innerHTML = `<div class="modal ${opts && opts.wide ? 'wide' : ''}">${html}</div>`;
+    wrap.innerHTML = `<div class="modal ${opts && opts.wide ? 'wide' : ''}" role="dialog" aria-modal="true">${html}</div>`;
     wrap.addEventListener('click', e => { if (e.target === wrap) close(); });
     document.body.appendChild(wrap);
-    function close() { wrap.remove(); if (opts && opts.onClose) opts.onClose(); }
+    function onKey(e) {
+      if (e.key === 'Escape' && wrap === document.body.querySelector('.modal-wrap:last-of-type')) close();
+    }
+    function close() {
+      document.removeEventListener('keydown', onKey);
+      wrap.remove();
+      if (prevFocus && prevFocus.focus) { try { prevFocus.focus({ preventScroll: true }); } catch (_) { /* ignore */ } }
+      if (opts && opts.onClose) opts.onClose();
+    }
+    document.addEventListener('keydown', onKey);
     wrap.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', close));
+    const first = wrap.querySelector('input, select, button.btn:not(.ghost)');
+    if (first) setTimeout(() => { try { first.focus({ preventScroll: true }); } catch (_) { /* ignore */ } }, 30);
     return { el: wrap, close };
   }
 
@@ -125,11 +138,15 @@ window.UI = (function () {
     }
     qEl.addEventListener('input', estUpdate);
 
-    m.el.querySelector('#tm-go').addEventListener('click', async () => {
+    const goBtn = m.el.querySelector('#tm-go');
+    goBtn.addEventListener('click', async () => {
       const q = parseFloat(qEl.value) || null;
       const tp = parseFloat(m.el.querySelector('#tm-tp').value) || null;
       const sl = parseFloat(m.el.querySelector('#tm-sl').value) || null;
       err.style.display = 'none';
+      if (!q && !sl) { err.textContent = 'حجم معامله یا حد ضرر را وارد کنید (با حد ضرر، حجم بر اساس ریسک محاسبه می‌شود).'; err.style.display = 'block'; return; }
+      if (goBtn.disabled) return;
+      goBtn.disabled = true;   // prevent double submit
       try {
         const d = await API.post('/api/trade', { symbol, market, side, qty: q, tp_price: tp, sl_price: sl });
         toast(d.message || 'معامله آزمایشی باز شد', 'ok');
@@ -137,6 +154,7 @@ window.UI = (function () {
         document.dispatchEvent(new CustomEvent('atp-refresh'));
       } catch (e) {
         err.textContent = API.errorFa(e); err.style.display = 'block';
+        goBtn.disabled = false;
       }
     });
   }

@@ -23,8 +23,17 @@ window.F = (function () {
     return (neg ? '−' : '') + s;
   }
 
+  // The backend sends UTC timestamps without a zone suffix; treat those as UTC (not local time).
+  function parseIso(iso) {
+    if (!iso) return null;
+    let s = String(iso);
+    if (!/(z|[+-]\d\d:?\d\d)$/i.test(s)) s += 'Z';
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
   return {
-    fa,
+    fa, parseIso,
     money(v, suffix) { return fa(grouped(v, 2)) + (suffix === undefined ? ' $' : suffix); },
     price(v) { return fa(grouped(v)); },
     qty(v) { return fa(grouped(v, 4)); },
@@ -35,17 +44,17 @@ window.F = (function () {
       return fa(s);
     },
     time(iso) {
-      if (!iso) return '—';
-      try {
-        const t = iso.replace('T', ' ').split('.')[0];
-        return fa(t.length >= 16 ? t.slice(5, 16) : t);
-      } catch (e) { return iso; }
+      const d = parseIso(iso);
+      if (!d) return '—';
+      const p = n => String(n).padStart(2, '0');
+      return fa(p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()));
     },
     ago(iso) {
-      if (!iso) return '—';
-      const d = (Date.now() - new Date(iso).getTime()) / 1000;
-      if (isNaN(d)) return '—';
-      if (d < 60) return fa(Math.max(1, Math.floor(d)) + ' ثانیه پیش');
+      const t = parseIso(iso);
+      if (!t) return '—';
+      const d = (Date.now() - t.getTime()) / 1000;
+      if (d < 5) return 'همین الان';
+      if (d < 60) return fa(Math.floor(d) + ' ثانیه پیش');
       if (d < 3600) return fa(Math.floor(d / 60) + ' دقیقه پیش');
       if (d < 86400) return fa(Math.floor(d / 3600) + ' ساعت پیش');
       return fa(Math.floor(d / 86400) + ' روز پیش');
@@ -67,7 +76,9 @@ window.F = (function () {
     strategy(s) { return ({ scalping: 'اسکالپ', day: 'معاملات روزانه', swing: 'سوینگ' })[s] || (s || '—'); },
     pair(sym, market) {
       if (!sym) return '—';
-      return market === 'crypto' || market === 'gold' ? sym.replace('USDT', '/USDT') : sym;
+      const a = window.Data && Data.info(market, sym);
+      if (a) return a.display;
+      return sym.endsWith('USDT') ? sym.replace('USDT', '/USDT') : sym;
     },
   };
 })();

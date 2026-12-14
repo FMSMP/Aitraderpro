@@ -51,7 +51,7 @@ window.ViewsTools = (function () {
 
     function analysisHtml(dd) {
       const ai = dd.ai || {}, t = ai.trend || {}, ml = ai.ml || {}, mtf = ai.mtf || {}, ind = dd.indicators || {};
-      const dirFa = t.direction === 'up' ? 'صعودی' : t.direction === 'down' ? 'نزولی' : 'بی‌رون';
+      const dirFa = t.direction === 'up' ? 'صعودی' : t.direction === 'down' ? 'نزولی' : 'بدون روند';
       const dirCls = t.direction === 'up' ? 'up' : t.direction === 'down' ? 'down' : '';
       const mtfCls = mtf.aligned === 'up' ? 'up' : mtf.aligned === 'down' ? 'down' : 'neutral';
       return `
@@ -169,7 +169,8 @@ window.ViewsTools = (function () {
         const vals = (r.equity_curve || []).map(p => p.equity).filter(v => v != null);
         box.innerHTML = `
         <div class="card">
-          <h3>نتایج — ${esc(F.pair(symbol, market))} / ${F.tf(tf)} / ${F.strategy(strategy)} ${UI.dataBadge(r.source, false)}</h3>
+          <h3>نتایج — ${esc(F.pair(symbol, market))} / ${F.tf(tf)} / ${F.strategy(strategy)} ${UI.dataBadge(r.source, r.simulated)}</h3>
+          ${r.simulated ? '<div class="notice danger">این بک‌تست روی داده <b>شبیه‌سازی‌شده</b> اجرا شده و فقط جنبه آموزشی دارد؛ منبع داده واقعی برای این دارایی در دسترس نیست.</div>' : ''}
           <div class="grid g4 stats">
             ${UI.stat('سود خالص', F.money(r.net_profit), (r.net_profit || 0) >= 0 ? 'up' : 'down')}
             ${UI.stat('بازدهی', F.pct(r.return_pct), (r.return_pct || 0) >= 0 ? 'up' : 'down')}
@@ -202,7 +203,8 @@ window.ViewsTools = (function () {
       box.innerHTML = UI.loading('در حال مقایسه سه استراتژی…');
       try {
         const r = await API.post('/api/backtest/compare', { market, symbol, timeframe: tf });
-        box.innerHTML = `<div class="card"><h3>مقایسه استراتژی‌ها — ${esc(F.pair(symbol, market))} / ${F.tf(tf)}</h3>
+        box.innerHTML = `<div class="card"><h3>مقایسه استراتژی‌ها — ${esc(F.pair(symbol, market))} / ${F.tf(tf)} ${UI.dataBadge(r.source, r.simulated)}</h3>
+        ${r.simulated ? '<div class="notice danger">مقایسه روی داده شبیه‌سازی‌شده انجام شد؛ فقط آموزشی.</div>' : ''}
         <div class="tbl-wrap"><table class="tbl"><thead><tr><th>استراتژی</th><th>بازدهی</th><th>معاملات</th><th>نرخ موفقیت</th><th>افت سرمایه</th><th>فاکتور سود</th></tr></thead>
         <tbody>${(r.comparison || []).map(c => `<tr><td>${esc(c.name_fa)}</td>
         <td class="${(c.return_pct || 0) >= 0 ? 'up' : 'down'}">${F.pct(c.return_pct)}</td><td>${c.trades ?? '—'}</td>
@@ -233,7 +235,7 @@ window.ViewsTools = (function () {
           <button class="btn" id="bt2-run">▶ اجرای بک‌تست</button>
           <button class="btn ghost" id="bt2-cmp">مقایسه هر سه استراتژی</button>
         </div>
-        <div class="dim small">بک‌تست فقط روی داده واقعی اجرا می‌شود؛ اگر منبع واقعی در دسترس نباشد، خطا می‌گیرید (نه داده شبیه‌سازی).</div>
+        <div class="dim small">${API.mode === 'local' ? 'بک‌تست روی کندل‌های واقعی Binance (رمزارز/PAXG) اجرا می‌شود؛ برای سایر بازارها داده شبیه‌سازی‌شده است و نتیجه با برچسب قرمز مشخص می‌شود.' : 'بک‌تست فقط روی داده واقعی اجرا می‌شود؛ اگر منبع واقعی در دسترس نباشد، خطا می‌گیرید (نه داده شبیه‌سازی).'}</div>
       </div>
       <div id="bt2-result"></div>
       <div id="bt2-runs" class="mt16"></div>`;
@@ -276,7 +278,7 @@ window.ViewsTools = (function () {
             ${UI.stat('افت سرمایه', F.pct(r.max_drawdown_pct), 'down')}
             ${UI.stat('کارمزد', F.money(r.fees_total))}
           </div>
-          ${vals.length >= 3 ? '<canvas id="rp-cv" height="150"></canvas>' : '<div class="dim small mt8">برای نمودار سرمایه، حداقل چند دقیقه فعالیت نیاز است (سرور هر ۶۰ ثانیه نمونه ثبت می‌کند).</div>'}
+          ${vals.length >= 3 ? '<canvas id="rp-cv" height="150"></canvas>' : '<div class="dim small mt8">برای نمودار سرمایه، حداقل چند دقیقه فعالیت نیاز است (هر ۶۰ ثانیه یک نمونه ثبت می‌شود).</div>'}
         </div>
         <div class="grid g2">
           <div class="card"><h3>به تفکیک ربات</h3>${(r.by_bot || []).map(b => `<div class="row between lv"><span>${esc(b.name)}</span><span class="${(b.pnl || 0) >= 0 ? 'up' : 'down'}">${F.money(b.pnl)} • ${F.num(b.trades, 0)} معامله</span></div>`).join('') || '<div class="dim small">—</div>'}</div>
@@ -311,8 +313,7 @@ window.ViewsTools = (function () {
     }));
     el.querySelector('#rp-csv').addEventListener('click', async () => {
       try {
-        const res = await fetch(API.base() + '/api/reports/trades.csv?period=' + period);
-        const text = await res.text();
+        const text = await API.text('/api/reports/trades.csv?period=' + period);
         const blob = new Blob(['\ufeff' + text.replace(/^\ufeff/, '')], { type: 'text/csv;charset=utf-8' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob); a.download = `aitrader-report-${period}.csv`; a.click();
@@ -332,7 +333,7 @@ window.ViewsTools = (function () {
     async function load() {
       const box = el.querySelector('#nw-body');
       try {
-        const d = await API.get('/api/news' + (source ? '?source=' + source : '') + '&limit=50');
+        const d = await API.get('/api/news?limit=50' + (source ? '&source=' + source : ''));
         API.stamp('news');
         el.querySelector('#nw-meta').innerHTML =
           `<span class="stamp">آخرین به‌روزرسانی: ${F.time(d.updated_at)}</span>` +
@@ -342,7 +343,8 @@ window.ViewsTools = (function () {
             <div class="row between"><span class="badge src">${esc(n.source_fa)}</span><span class="dim small">${F.ago(n.published)}</span></div>
             <div class="news-title">${esc(n.title)}</div>
             ${n.summary ? `<div class="dim small">${esc(n.summary)}</div>` : ''}
-          </a>`).join('') || '<div class="card center dim">خبری یافت نشد</div>';
+          </a>`).join('') || `<div class="card center dim">خبری دریافت نشد.${API.mode === 'local' ? ' منابع خبری از طریق درگاه RSS عمومی گرفته می‌شوند؛ ممکن است شبکه شما آن را مسدود کرده باشد یا سهمیه آن تمام شده باشد — بعداً دوباره تلاش کنید.' : ''}<div class="mt8"><button class="btn small" id="nw-retry">تلاش مجدد</button></div></div>`;
+        const rt = el.querySelector('#nw-retry'); if (rt) rt.addEventListener('click', load);
       } catch (e) {
         box.innerHTML = '';
         box.appendChild(UI.errorBanner(API.errorFa(e), load));
@@ -372,96 +374,130 @@ window.ViewsTools = (function () {
 
   // ================= SETTINGS =================
   async function settings(el, params, cleanup) {
-    const url = API.base() || '(همان دامنه فعلی)';
-    let risk = null;
-    try { risk = (await API.get('/api/settings')).risk; } catch (_) {}
+    const local = API.mode === 'local';
+    let risk = null, localCfg = {};
+    try { const st = await API.get('/api/settings'); risk = st.risk; localCfg = st.local || {}; } catch (_) { /* shown below */ }
+    const saved = API.safeGet('aitrader_server_url') || '';
 
     el.innerHTML = `
-      <div class="page-head"><h1>تنظیمات و مدیریت ریسک</h1><span class="stamp">وضعیت سرور: ${API.state.online ? '🟢 متصل' : '🔴 قطع'} ${API.state.version ? '• نسخه ' + API.state.version : ''}</span></div>
+      <div class="page-head"><h1>تنظیمات و مدیریت ریسک</h1>
+        <span class="stamp">${local ? '🟢 حالت مستقل (داخل مرورگر)' : (API.state.online ? '🟢 متصل به سرور' : '🔴 قطع')} ${API.state.version ? '• نسخه ' + esc(API.state.version) : ''}</span></div>
       <div class="grid g2">
         <div class="card">
-          <h3>اتصال به Backend</h3>
-          <p class="dim small">آدرس سروری که موتور معاملات و داده بازار روی آن اجرا می‌شود. خالی بگذارید تا از همان دامنه فعلی استفاده شود (وقتی Backend خودش سایت را میزبانی می‌کند). برای انتشار روی GitHub Pages، آدرس HTTPS سرور را وارد کنید.</p>
-          <label><span class="small dim">آدرس سرور</span><input id="st-url" placeholder="${esc(url)}" value="${esc(localStorage.getItem('aitrader_server_url') || '')}"></label>
+          <h3>اتصال به Backend (اختیاری)</h3>
+          <p class="dim small">${local
+            ? 'اکنون همه‌چیز داخل مرورگر شما اجرا می‌شود. اگر Backend خودتان را دارید (برای اجرای ۲۴ ساعته ربات‌ها و مدل‌های ML کامل)، آدرس HTTPS آن را وارد کنید؛ سایت پس از بارگذاری دوباره به آن وصل می‌شود.'
+            : 'آدرس سروری که موتور معاملات و داده بازار روی آن اجرا می‌شود. خالی بگذارید تا از همان دامنه فعلی استفاده شود.'}</p>
+          <label><span class="small dim">آدرس سرور</span><input id="st-url" dir="ltr" placeholder="https://your-server.example.com" value="${esc(saved)}"></label>
           <div class="msg" id="st-msg" style="display:none"></div>
-          <div class="row gap mt8">
+          <div class="row gap mt8 wrap">
             <button class="btn" id="st-test">تست و ذخیره</button>
-            <button class="btn ghost" id="st-clear">پاک کردن (دامنه فعلی)</button>
+            <button class="btn ghost" id="st-clear">پاک کردن (حالت مستقل / همین دامنه)</button>
           </div>
         </div>
         <div class="card">
-          <h3>مدیریت ریسک (روی سرور اعمال می‌شود)</h3>
+          <h3>مدیریت ریسک ${local ? '(روی همین دستگاه)' : '(روی سرور اعمال می‌شود)'}</h3>
           ${risk ? `
           <div class="row gap">
-            <label class="grow"><span class="small dim">ریسک هر معامله ٪</span><input id="st-risk" type="number" step="0.05" value="${risk.risk_pct}"></label>
-            <label class="grow"><span class="small dim">حد ضرر روزانه ٪</span><input id="st-daily" type="number" step="0.5" value="${risk.daily_loss_limit_pct}"></label>
-            <label class="grow"><span class="small dim">حد معاملات باز</span><input id="st-max" type="number" value="${risk.max_open_positions}"></label>
+            <label class="grow"><span class="small dim">ریسک هر معامله ٪</span><input id="st-risk" type="number" step="0.05" min="0.05" max="5" value="${risk.risk_pct}"></label>
+            <label class="grow"><span class="small dim">حد ضرر روزانه ٪</span><input id="st-daily" type="number" step="0.5" min="0.5" max="50" value="${risk.daily_loss_limit_pct}"></label>
+            <label class="grow"><span class="small dim">حد معاملات باز</span><input id="st-max" type="number" min="1" max="20" value="${risk.max_open_positions}"></label>
           </div>
           <div class="dim small mt8">پیشنهادی: ریسک ۰٫۵–۱٪ • ضرر روزانه ۳٪ • حداکثر ۵ معامله باز. مقادیر خارج از بازه امن به‌صورت خودکار محدود می‌شوند.</div>
           <div class="msg" id="st-risk-msg" style="display:none"></div>
           <button class="btn mt8" id="st-risk-save">ذخیره تنظیمات ریسک</button>` :
-          '<div class="dim small">تنظیمات ریسک از سرور دریافت نشد — اتصال را بررسی کنید.</div>'}
+          '<div class="dim small">تنظیمات ریسک دریافت نشد — اتصال را بررسی کنید.</div>'}
         </div>
+        ${local ? `
+        <div class="card">
+          <h3>داده‌های این دستگاه</h3>
+          <p class="dim small">کیف پول، معاملات، سیگنال‌ها، ربات‌ها و مدل‌ها در حافظه مرورگر (localStorage) ذخیره می‌شوند. پاک کردن داده‌های مرورگر آن‌ها را حذف می‌کند؛ از پشتیبان استفاده کنید.</p>
+          <div class="row between lv"><span>اجازه معامله ربات روی داده شبیه‌سازی (آموزشی)</span>
+            <label class="switch"><input type="checkbox" id="st-simbots" ${localCfg.allow_sim_bots ? 'checked' : ''}><span></span></label></div>
+          <div class="row gap mt8 wrap">
+            <button class="btn ghost" id="st-export">⬇ دانلود پشتیبان</button>
+            <label class="btn ghost" style="margin:0;cursor:pointer">⬆ بازیابی پشتیبان<input id="st-import" type="file" accept="application/json,.json" hidden></label>
+            <button class="btn danger" id="st-wipe">حذف همه داده‌ها</button>
+          </div>
+        </div>` : ''}
         <div class="card">
           <h3>ظاهر و زبان</h3>
           <div class="row between lv"><span>اعداد فارسی</span>
-            <label class="switch"><input type="checkbox" id="st-fa" ${localStorage.getItem('aitrader_fa') === '1' ? 'checked' : ''}><span></span></label></div>
+            <label class="switch"><input type="checkbox" id="st-fa" ${API.safeGet('aitrader_fa') === '1' ? 'checked' : ''}><span></span></label></div>
           <div class="row between lv"><span>تم روشن</span>
             <label class="switch"><input type="checkbox" id="st-light" ${document.body.classList.contains('light') ? 'checked' : ''}><span></span></label></div>
         </div>
         <div class="card">
           <h3>درباره و مسئولیت‌ها</h3>
-          <p class="dim small">AI Trader Pro — نسخه وب ۱٫۰٫۰. معاملات فقط با پول مجازی انجام می‌شود؛ هیچ سفارش واقعی، واریز یا برداشت وجود ندارد و هیچ اتصالی به حساب واقعی شما برقرار نمی‌شود.</p>
-          <p class="dim small">قیمت کریپتو: Bitpin (فال‌بک Binance/CoinGecko) • طلا/فارکس/سهام: Yahoo Finance • اخبار: ایرنا، ایسنا، اقتصادآنلاین، دنیای اقتصاد، کویین‌تلگراف. تحلیل‌ها توصیه سرمایه‌گذاری نیست و هیچ تضمین سودی وجود ندارد.</p>
+          <p class="dim small">AI Trader Pro — نسخه ۲٫۰. معاملات فقط با پول مجازی انجام می‌شود؛ هیچ سفارش واقعی، واریز یا برداشت وجود ندارد و هیچ اتصالی به حساب واقعی شما برقرار نمی‌شود.</p>
+          <p class="dim small">منابع: Binance (رمزارز، PAXG) • ECB/Frankfurter (فارکس) • حالت سرور: Bitpin/Yahoo • اخبار: ایرنا، ایسنا، اقتصادآنلاین، دنیای اقتصاد، کویین‌تلگراف. تحلیل‌ها توصیه سرمایه‌گذاری نیست و هیچ تضمین سودی وجود ندارد.</p>
         </div>
       </div>`;
 
+    const show = (id, cls, text) => { const m = el.querySelector(id); m.style.display = 'block'; m.className = 'msg ' + cls; m.textContent = text; };
+
     el.querySelector('#st-test').addEventListener('click', async () => {
-      const msg = el.querySelector('#st-msg');
-      localStorage.setItem('aitrader_server_url', el.querySelector('#st-url').value.trim().replace(/\/+$/, ''));
-      msg.style.display = 'block'; msg.className = 'msg';
-      msg.textContent = 'در حال تست اتصال…';
+      const url = el.querySelector('#st-url').value.trim().replace(/\/+$/, '');
+      if (!url) { show('#st-msg', 'err', 'آدرس سرور را وارد کنید.'); return; }
+      if (!/^https?:\/\//i.test(url)) { show('#st-msg', 'err', 'آدرس باید با https:// یا http:// شروع شود.'); return; }
+      show('#st-msg', '', 'در حال تست اتصال…');
       try {
-        const d = await API.get('/api/health');
-        msg.className = 'msg ok';
-        msg.textContent = `اتصال موفق بود ✓ (نسخه سرور: ${d.version}) — صفحه را دوباره بارگذاری کنید تا همه بخش‌ها به سرور جدید وصل شوند.`;
+        const d = await API.testServer(url);
+        API.safeSet('aitrader_server_url', url);
+        show('#st-msg', 'ok', `اتصال موفق بود ✓ (نسخه سرور: ${d.version}) — صفحه را دوباره بارگذاری کنید.`);
       } catch (e) {
-        msg.className = 'msg err';
-        msg.textContent = API.errorFa(e);
+        show('#st-msg', 'err', 'اتصال به این آدرس برقرار نشد (آدرس، HTTPS بودن یا CORS سرور را بررسی کنید). تنظیمی ذخیره نشد.');
       }
     });
     el.querySelector('#st-clear').addEventListener('click', () => {
-      localStorage.removeItem('aitrader_server_url');
-      UI.toast('آدرس سرور پاک شد (دامنه فعلی)', 'ok');
+      try { localStorage.removeItem('aitrader_server_url'); } catch (_) { /* ignore */ }
+      el.querySelector('#st-url').value = '';
+      UI.toast('آدرس سرور پاک شد — با بارگذاری دوباره، حالت خودکار انتخاب می‌شود', 'ok');
     });
 
     const saveRisk = el.querySelector('#st-risk-save');
     if (saveRisk) saveRisk.addEventListener('click', async () => {
-      const msg = el.querySelector('#st-risk-msg');
       try {
         const r = await API.put('/api/settings', {
           risk_pct: parseFloat(el.querySelector('#st-risk').value),
           daily_loss_limit_pct: parseFloat(el.querySelector('#st-daily').value),
           max_open_positions: parseInt(el.querySelector('#st-max').value),
         });
-        msg.style.display = 'block'; msg.className = 'msg ok';
-        msg.textContent = `ذخیره شد ✓ (ریسک ${F.num(r.risk.risk_pct, 2)}٪ • ضرر روزانه ${F.num(r.risk.daily_loss_limit_pct, 2)}٪ • حداکثر ${r.risk.max_open_positions} معامله)`;
-      } catch (e) {
-        msg.style.display = 'block'; msg.className = 'msg err';
-        msg.textContent = API.errorFa(e);
-      }
+        show('#st-risk-msg', 'ok', `ذخیره شد ✓ (ریسک ${F.num(r.risk.risk_pct, 2)}٪ • ضرر روزانه ${F.num(r.risk.daily_loss_limit_pct, 2)}٪ • حداکثر ${F.num(r.risk.max_open_positions, 0)} معامله)`);
+        el.querySelector('#st-risk').value = r.risk.risk_pct; el.querySelector('#st-daily').value = r.risk.daily_loss_limit_pct; el.querySelector('#st-max').value = r.risk.max_open_positions;
+      } catch (e) { show('#st-risk-msg', 'err', API.errorFa(e)); }
     });
 
+    if (local) {
+      el.querySelector('#st-simbots').addEventListener('change', async e => {
+        try { await API.put('/api/settings', { allow_sim_bots: e.target.checked }); UI.toast(e.target.checked ? 'ربات‌ها اکنون روی داده شبیه‌سازی هم معامله می‌کنند (آموزشی)' : 'ربات‌ها فقط روی داده واقعی معامله می‌کنند', 'ok'); }
+        catch (err) { UI.toast(API.errorFa(err), 'err'); }
+      });
+      el.querySelector('#st-export').addEventListener('click', () => {
+        const blob = new Blob([Local.exportState()], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = 'aitrader-backup-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      });
+      el.querySelector('#st-import').addEventListener('change', async e => {
+        const f = e.target.files[0]; if (!f) return;
+        try { Local.importState(await f.text()); UI.toast('پشتیبان بازیابی شد — در حال بارگذاری دوباره', 'ok'); setTimeout(() => location.reload(), 700); }
+        catch (err) { UI.toast(err.message || 'فایل پشتیبان نامعتبر است', 'err'); }
+      });
+      el.querySelector('#st-wipe').addEventListener('click', () => UI.confirm('حذف همه داده‌ها', 'کیف پول، معاملات، سیگنال‌ها، ربات‌ها و مدل‌های ذخیره‌شده برای همیشه حذف می‌شوند.', 'حذف همه', true, () => {
+        Local.wipe(); UI.toast('همه داده‌ها حذف شد', 'ok'); setTimeout(() => location.reload(), 600);
+      }));
+    }
+
     el.querySelector('#st-fa').addEventListener('change', e => {
-      localStorage.setItem('aitrader_fa', e.target.checked ? '1' : '0');
+      API.safeSet('aitrader_fa', e.target.checked ? '1' : '0');
       UI.toast('اعمال شد — صفحه دوباره بارگذاری می‌شود', 'ok');
       setTimeout(() => location.reload(), 800);
     });
     el.querySelector('#st-light').addEventListener('change', e => {
+      API.safeSet('aitrader_light', e.target.checked ? '1' : '0');
       document.body.classList.toggle('light', e.target.checked);
-      localStorage.setItem('aitrader_light', e.target.checked ? '1' : '0');
-      if (e.target.checked) localStorage.setItem('aitrader_dark', '0');
-      else localStorage.setItem('aitrader_dark', '1');
+      document.dispatchEvent(new CustomEvent('atp-theme'));
     });
   }
 
