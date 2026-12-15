@@ -1,5 +1,5 @@
 /* AI Trader Pro — offline shell. Only static files are cached; market data / API calls always go to the network. */
-const CACHE = 'aitrader-shell-v2';
+const CACHE = 'aitrader-shell-v3';
 const SHELL = ['./', 'index.html', 'css/style.css', 'manifest.webmanifest', 'assets/favicon.svg',
   'js/format.js', 'js/data.js', 'js/indicators.js', 'js/engine.js', 'js/api.js', 'js/charts.js', 'js/ui.js',
   'js/views-markets.js', 'js/views-trading.js', 'js/views-tools.js', 'js/app.js',

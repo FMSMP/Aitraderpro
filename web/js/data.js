@@ -70,17 +70,31 @@ window.Data = (function () {
   }
 
   // ---------------- network ----------------
-  const down = {};   // host -> retry-after timestamp (circuit breaker)
+  const status = {};   // source -> {ok, ts, err}
+  const mark = (src, ok, err) => { status[src] = { ok, ts: Date.now(), err: ok ? null : String(err && err.message || err || '').slice(0, 80) }; };
+  const down = {};     // url-key -> retry-after (circuit breaker)
   async function fetchJson(url, timeoutMs) {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), timeoutMs || 7000);
+    const t = setTimeout(() => ctrl.abort(), timeoutMs || 5000);
     try {
       const r = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
       if (!r.ok) throw new Error('http ' + r.status);
       return await r.json();
     } finally { clearTimeout(t); }
   }
-  async function firstOk(bases, path, timeoutMs) {
+  /** Try direct first, then public CORS gateways (used when a site does not send CORS headers). */
+  const GATEWAYS = [u => u, u => 'https://corsproxy.io/?url=' + encodeURIComponent(u), u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u)];
+  async function viaGateways(url, timeoutMs, label) {
+    let last = null;
+    for (let gi = 0; gi < GATEWAYS.length; gi++) {
+      const key = label + '#' + gi;
+      if (down[key] && down[key] > Date.now()) continue;
+      try { const j = await fetchJson(GATEWAYS[gi](url), timeoutMs); return j; }
+      catch (e) { last = e; down[key] = Date.now() + 30000; }
+    }
+    throw last || new Error('all gateways failed');
+  }
+  async function firstOk(bases, path, timeoutMs, label) {
     let last = null;
     for (const b of bases) {
       if (down[b] && down[b] > Date.now()) continue;
@@ -91,37 +105,138 @@ window.Data = (function () {
   }
   const BIN = ['https://api.binance.com', 'https://data-api.binance.vision'];
   const FX = ['https://api.frankfurter.dev/v1', 'https://api.frankfurter.app'];
-  const binance = (path, to) => firstOk(BIN, path, to);
+  const binance = (path, to) => firstOk(BIN, path, to || 5000);
 
-  // ---------------- real quotes ----------------
-  const cache = { crypto: { ts: 0, map: {}, p: null }, fx: { ts: 0, map: {}, p: null } };
-  const CRYPTO_SYMS = ASSETS.crypto.map(a => a.symbol).concat(['PAXGUSDT']);
-  // last known real prices survive reloads (6h) so a temporary outage never swaps real prices for simulated ones
+  // ---------------- unified real-quote store ----------------
+  const RQ = {};        // 'market|symbol' -> { q, source, ts }
+  const MAX_STALE = 6 * 3600000;
+  const rk = (m, s) => m + '|' + s;
   try {
-    const st = JSON.parse(localStorage.getItem('aitrader_lastq') || 'null');
-    if (st && st.map && Date.now() - st.ts < 6 * 3600000) cache.crypto.map = st.map;
+    const st = JSON.parse(localStorage.getItem('aitrader_lastq2') || 'null');
+    if (st && st.map && Date.now() - st.ts < MAX_STALE) Object.assign(RQ, st.map);
   } catch (_) { /* ignore */ }
+  let persistT = 0;
+  function persist() {
+    if (Date.now() - persistT < 20000) return; persistT = Date.now();
+    try { localStorage.setItem('aitrader_lastq2', JSON.stringify({ ts: Date.now(), map: RQ })); } catch (_) { /* ignore */ }
+  }
+  const state = { irt: null, irtSource: null, irtTs: 0 };
+  try { const r = JSON.parse(localStorage.getItem('aitrader_irt') || 'null'); if (r && Date.now() - r.ts < 24 * 3600000) { state.irt = r.v; state.irtSource = r.src + ' (ذخیره‌شده)'; state.irtTs = r.ts; } } catch (_) { /* ignore */ }
+  function setIrt(v, src) {
+    if (!(v > 1000)) return;
+    state.irt = v; state.irtSource = src; state.irtTs = Date.now();
+    try { localStorage.setItem('aitrader_irt', JSON.stringify({ v, src, ts: Date.now() })); } catch (_) { /* ignore */ }
+  }
+
+  // ---------------- Bitpin (primary for crypto; also the toman rate) ----------------
+  const BITPIN = 'https://api.bitpin.ir';
+  const norm = code => String(code || '').replace('_', '').toUpperCase();
+  function parseBitpin(items, out) {
+    items.forEach(m => {
+      const code = m.code || m.symbol; if (!code) return;
+      const price = +(m.price != null ? m.price : (m.last_price != null ? m.last_price : 0));
+      if (!(price > 0) || m.suspended) return;
+      const pi = m.price_info || m.order_book_info || {};
+      const change = +(pi.change != null ? pi.change : (m.daily_change_price != null ? m.daily_change_price : (m.change != null ? m.change : 0)));
+      out[String(code).toUpperCase()] = {
+        price, change_24h: isFinite(change) ? change : 0, high_24h: +(pi.max || m.high || price), low_24h: +(pi.min || m.low || price),
+        volume_24h: +(m.volume_24h || m.volume || 0), ts: Math.floor(Date.now() / 1000),
+      };
+    });
+  }
+  async function fetchBitpin() {
+    const out = {};
+    let err = null;
+    try {   // single call with all tickers
+      const j = await viaGateways(BITPIN + '/api/v1/mkt/tickers/', 4500, 'bitpin-t');
+      parseBitpin(Array.isArray(j) ? j : (j.results || []), out);
+    } catch (e) { err = e; }
+    if (!out.BTC_USDT) {   // paged markets endpoint (heavier)
+      try {
+        let page = 1;
+        while (page <= 12) {
+          const j = await viaGateways(BITPIN + '/v1/mkt/markets/?page=' + page, 4500, 'bitpin-m');
+          parseBitpin(j.results || [], out);
+          if (!j.next) break; page++;
+        }
+      } catch (e) { err = e; }
+    }
+    if (!out.BTC_USDT && !out.USDT_IRT) { mark('bitpin', false, err); throw err || new Error('bitpin empty'); }
+    mark('bitpin', true);
+    return out;
+  }
+  async function fetchBinance() {
+    const arr = await binance('/api/v3/ticker/24hr?symbols=' + encodeURIComponent(JSON.stringify(CRYPTO_SYMS)), 5000);
+    const map = {};
+    arr.forEach(d => { map[d.symbol] = { price: +d.lastPrice, change_24h: +d.priceChangePercent, high_24h: +d.highPrice, low_24h: +d.lowPrice, volume_24h: +d.quoteVolume, ts: Math.floor(d.closeTime / 1000) }; });
+    mark('binance', true);
+    return map;
+  }
+  async function fetchNobitexRate() {
+    const j = await viaGateways('https://api.nobitex.ir/market/stats?srcCurrency=usdt&dstCurrency=rls', 4500, 'nobitex-s');
+    const st = j.stats && j.stats['usdt-rls'];
+    const rial = st && +(st.latest || st.bestSell);
+    if (rial > 10000) { setIrt(rial / 10, 'Nobitex'); mark('nobitex', true); }
+  }
+  const CRYPTO_SYMS = ASSETS.crypto.map(a => a.symbol).concat(['PAXGUSDT']);
+  const grp = { crypto: { ts: 0, p: null, ttl: 3000 }, yahoo: { ts: 0, p: null, ttl: 15000 }, fx: { ts: 0, p: null, ttl: 600000 } };
 
   function refreshCrypto() {
-    const c = cache.crypto;
-    if (Date.now() - c.ts < 8000) return Promise.resolve(c.map);
-    if (c.p) return c.p;
-    c.p = binance('/api/v3/ticker/24hr?symbols=' + encodeURIComponent(JSON.stringify(CRYPTO_SYMS)), 7000)
-      .then(arr => {
-        const map = {};
-        arr.forEach(d => {
-          map[d.symbol] = {
-            price: +d.lastPrice, change_24h: +d.priceChangePercent, high_24h: +d.highPrice,
-            low_24h: +d.lowPrice, volume_24h: +d.quoteVolume, ts: Math.floor(d.closeTime / 1000),
-          };
+    const g = grp.crypto;
+    if (Date.now() - g.ts < g.ttl) return Promise.resolve();
+    if (g.p) return g.p;
+    g.p = Promise.allSettled([fetchBitpin(), fetchBinance()]).then(async ([bp, bn]) => {
+      const now = Date.now();
+      const B = bp.status === 'fulfilled' ? bp.value : {}, N = bn.status === 'fulfilled' ? bn.value : {};
+      if (bp.status === 'rejected') mark('bitpin', false, bp.reason);
+      if (bn.status === 'rejected') mark('binance', false, bn.reason);
+      if (B.USDT_IRT) setIrt(B.USDT_IRT.price, 'Bitpin');
+      else if (!state.irt || now - state.irtTs > 120000) { try { await fetchNobitexRate(); } catch (e) { mark('nobitex', false, e); } }
+      CRYPTO_SYMS.forEach(sym => {
+        const usdt = B[sym.replace('USDT', '_USDT')], irt = B[sym.replace('USDT', '_IRT')], bn2 = N[sym];
+        let q = null, source = null;
+        if (usdt) { q = Object.assign({}, usdt); source = 'Bitpin'; }
+        else if (bn2) { q = Object.assign({}, bn2); source = 'Binance'; }
+        else if (irt && state.irt) { q = { price: irt.price / state.irt, change_24h: irt.change_24h, high_24h: irt.high_24h / state.irt, low_24h: irt.low_24h / state.irt, volume_24h: 0, ts: irt.ts }; source = 'Bitpin (تومان ÷ تتر)'; }
+        if (!q) return;
+        if (irt) q.price_irt = irt.price;
+        if (bn2 && !q.volume_24h) q.volume_24h = bn2.volume_24h;
+        RQ[rk('crypto', sym)] = { q, source, ts: now };
+        if (sym === 'PAXGUSDT') RQ[rk('gold', sym)] = RQ[rk('crypto', sym)];
+      });
+      grp.crypto.ts = now; persist();
+    }).finally(() => { grp.crypto.p = null; });
+    return g.p;
+  }
+
+  // ---------------- Yahoo Finance (gold / metals / forex / stocks) through CORS gateways ----------------
+  const YH_SYMS = ASSETS.gold.filter(a => a.kind === 'futures').concat(ASSETS.forex, ASSETS.stocks).map(a => a.symbol);
+  const ySym = s => encodeURIComponent(s);
+  function refreshYahoo() {
+    const g = grp.yahoo;
+    if (Date.now() - g.ts < g.ttl) return Promise.resolve();
+    if (g.p) return g.p;
+    g.p = (async () => {
+      try {
+        const url = 'https://query1.finance.yahoo.com/v8/finance/spark?symbols=' + YH_SYMS.map(ySym).join(',') + '&range=1d&interval=5m';
+        const j = await viaGateways(url, 7000, 'yahoo-s');
+        const list = (j.spark && j.spark.result) || [];
+        let n = 0;
+        list.forEach(it => {
+          const r = it.response && it.response[0], meta = r && r.meta; if (!meta) return;
+          const closes = ((r.indicators && r.indicators.quote && r.indicators.quote[0] && r.indicators.quote[0].close) || []).filter(x => x != null);
+          const price = meta.regularMarketPrice || closes[closes.length - 1];
+          const prev = meta.chartPreviousClose || meta.previousClose;
+          if (!(price > 0)) return;
+          const market = marketOf(it.symbol);
+          RQ[rk(market, it.symbol)] = { q: { price, change_24h: prev ? (price / prev - 1) * 100 : 0, high_24h: meta.regularMarketDayHigh || Math.max(...closes), low_24h: meta.regularMarketDayLow || Math.min(...closes), volume_24h: meta.regularMarketVolume || null, ts: meta.regularMarketTime || Math.floor(Date.now() / 1000) }, source: 'Yahoo Finance', ts: Date.now() };
+          n++;
         });
-        c.map = map; c.ts = Date.now();
-        try { localStorage.setItem('aitrader_lastq', JSON.stringify({ ts: Date.now(), map })); } catch (_) { /* ignore */ }
-        return map;
-      })
-      .catch(() => { c.ts = Date.now() - 4000; return c.map; })   // keep stale map, retry soon
-      .finally(() => { c.p = null; });
-    return c.p;
+        if (!n) throw new Error('empty spark');
+        mark('yahoo', true); g.ts = Date.now(); persist();
+      } catch (e) { mark('yahoo', false, e); g.ts = Date.now() - g.ttl + 5000; }
+    })().finally(() => { g.p = null; });
+    return g.p;
   }
 
   const FX_PAIRS = {
@@ -129,28 +244,26 @@ window.Data = (function () {
     'AUDUSD=X': r => 1 / r.AUD, 'USDCAD=X': r => r.CAD, 'EURJPY=X': r => r.JPY / r.EUR,
   };
   function refreshForex() {
-    const c = cache.fx;
-    if (Date.now() - c.ts < 600000 && Object.keys(c.map).length) return Promise.resolve(c.map);
-    if (c.p) return c.p;
+    const g = grp.fx;
+    if (Date.now() - g.ts < g.ttl) return Promise.resolve();
+    if (g.p) return g.p;
     const start = new Date(Date.now() - 9 * 86400000).toISOString().slice(0, 10);
-    c.p = firstOk(FX, `/${start}..?from=USD&to=EUR,GBP,JPY,AUD,CAD`, 7000)
+    g.p = firstOk(FX, `/${start}..?from=USD&to=EUR,GBP,JPY,AUD,CAD`, 5000)
       .then(j => {
         const days = Object.keys(j.rates || {}).sort();
         if (days.length < 2) throw new Error('no fx data');
         const last = j.rates[days[days.length - 1]], prev = j.rates[days[days.length - 2]];
-        const map = {};
         Object.keys(FX_PAIRS).forEach(sym => {
+          const k = rk('forex', sym);
+          if (RQ[k] && RQ[k].source === 'Yahoo Finance' && Date.now() - RQ[k].ts < 120000) return;   // Yahoo is fresher
           const p = FX_PAIRS[sym](last), q = FX_PAIRS[sym](prev);
-          if (isFinite(p) && isFinite(q)) {
-            map[sym] = { price: p, change_24h: (p / q - 1) * 100, high_24h: null, low_24h: null, volume_24h: null,
-              ts: Math.floor(new Date(days[days.length - 1] + 'T16:00:00Z').getTime() / 1000) };
-          }
+          if (isFinite(p) && isFinite(q)) RQ[k] = { q: { price: p, change_24h: (p / q - 1) * 100, high_24h: null, low_24h: null, volume_24h: null, ts: Math.floor(Date.now() / 1000) }, source: 'ECB / Frankfurter (نرخ روزانه)', ts: Date.now() };
         });
-        c.map = map; c.ts = Date.now(); return map;
+        mark('ecb', true); g.ts = Date.now();
       })
-      .catch(() => { c.ts = Date.now() - 540000; return c.map; })
-      .finally(() => { c.p = null; });
-    return c.p;
+      .catch(e => { mark('ecb', false, e); g.ts = Date.now() - g.ttl + 60000; })
+      .finally(() => { g.p = null; });
+    return g.p;
   }
 
   // ---------------- simulator ----------------
@@ -183,9 +296,10 @@ window.Data = (function () {
   }
 
   function simAnchor(market, symbol) {
-    // forex pairs: real anchor if the ECB feed worked, otherwise the reference level
-    if (market === 'forex' && cache.fx.map[symbol]) return cache.fx.map[symbol].price;
-    if (symbol === 'GC=F' && cache.crypto.map.PAXGUSDT) return cache.crypto.map.PAXGUSDT.price;
+    // last real price we ever saw (any source) is the best anchor; reference level only as a last resort
+    const r = RQ[rk(market, symbol)];
+    if (r) return r.q.price;
+    if (symbol === 'GC=F' && RQ['crypto|PAXGUSDT']) return RQ['crypto|PAXGUSDT'].q.price;
     return BASE[symbol] || 100;
   }
 
@@ -205,49 +319,97 @@ window.Data = (function () {
   }
 
   // ---------------- public API ----------------
+  function marketOf(symbol) {
+    for (const m of MARKETS) if (ASSETS[m].some(a => a.symbol === symbol)) return m;
+    return 'stocks';
+  }
+  const freshEnough = (e, maxAge) => e && Date.now() - e.ts < maxAge;
+
   /** @returns {Promise<{q:Object, source:string, simulated:boolean}>} */
   async function quote(market, symbol) {
     if (market === 'crypto' || symbol === 'PAXGUSDT') {
-      const m = await refreshCrypto();
-      if (m[symbol]) return { q: m[symbol], source: 'Binance', simulated: false };
-    } else if (symbol === 'GC=F') {
-      const m = await refreshCrypto();
-      if (m.PAXGUSDT) return { q: m.PAXGUSDT, source: 'PAXG (Binance) — تقریب طلای جهانی', simulated: false };
-    } else if (market === 'forex') {
-      const m = await refreshForex();
-      if (m[symbol]) return { q: m[symbol], source: 'ECB / Frankfurter (نرخ روزانه)', simulated: false };
+      await refreshCrypto();
+      const e = RQ[rk(market === 'crypto' ? 'crypto' : market, symbol)] || RQ[rk('crypto', symbol)];
+      if (e && Date.now() - e.ts < MAX_STALE) return { q: e.q, source: e.source + (Date.now() - e.ts > 30000 ? ' (آخرین قیمت)' : ''), simulated: false };
+    } else {
+      await Promise.all([refreshYahoo(), market === 'forex' ? refreshForex() : null]);
+      let e = RQ[rk(market, symbol)];
+      if (!freshEnough(e, 120000) && symbol === 'GC=F') { await refreshCrypto(); const p = RQ['crypto|PAXGUSDT']; if (freshEnough(p, 60000)) e = { q: p.q, source: 'PAXG — تقریب طلای جهانی', ts: p.ts }; }
+      if (e && Date.now() - e.ts < MAX_STALE) return { q: e.q, source: e.source + (Date.now() - e.ts > 120000 ? ' (آخرین قیمت)' : ''), simulated: false };
     }
     return { q: simQuote(market, symbol), source: 'شبیه‌سازی', simulated: true };
   }
 
+  // ---- candles ----
   const kCache = {};
-  async function klines(market, symbol, tf, limit) {
+  const kPending = {};
+  async function nobitexKlines(symbol, tf, limit) {
+    const res = { '1m': '1', '5m': '5', '15m': '15', '30m': '30', '1h': '60', '4h': '240', '1d': 'D' }[tf];
+    const to = Math.floor(Date.now() / 1000), from = to - limit * TF_SEC[tf];
+    const j = await viaGateways(`https://api.nobitex.ir/market/udf/history?symbol=${symbol}&resolution=${res}&from=${from}&to=${to}`, 6000, 'nobitex-h');
+    if (j.s !== 'ok' || !j.t || !j.t.length) throw new Error('nobitex no data');
+    mark('nobitex', true);
+    return j.t.map((t, i) => ({ t, o: +j.o[i], h: +j.h[i], l: +j.l[i], c: +j.c[i], v: +j.v[i] }));
+  }
+  function aggregate(ks, sec) {
+    const out = []; let cur = null;
+    ks.forEach(k => {
+      const b = Math.floor(k.t / sec) * sec;
+      if (!cur || cur.t !== b) { cur = { t: b, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v }; out.push(cur); }
+      else { cur.h = Math.max(cur.h, k.h); cur.l = Math.min(cur.l, k.l); cur.c = k.c; cur.v += k.v; }
+    });
+    return out;
+  }
+  async function yahooKlines(symbol, tf) {
+    const cfg = { '1m': ['1m', '5d'], '5m': ['5m', '1mo'], '15m': ['15m', '1mo'], '30m': ['30m', '1mo'], '1h': ['60m', '6mo'], '4h': ['60m', '1y'], '1d': ['1d', '3y'] }[tf];
+    const j = await viaGateways(`https://query1.finance.yahoo.com/v8/finance/chart/${ySym(symbol)}?interval=${cfg[0]}&range=${cfg[1]}`, 8000, 'yahoo-c');
+    const r = j.chart && j.chart.result && j.chart.result[0];
+    if (!r || !r.timestamp) throw new Error('yahoo no data');
+    const q = r.indicators.quote[0], ks = [];
+    r.timestamp.forEach((t, i) => { if (q.close[i] != null && q.open[i] != null) ks.push({ t, o: q.open[i], h: q.high[i], l: q.low[i], c: q.close[i], v: q.volume[i] || 0 }); });
+    mark('yahoo', true);
+    return tf === '4h' ? aggregate(ks, 14400) : ks;
+  }
+
+  function klines(market, symbol, tf, limit) {
     limit = Math.max(60, Math.min(limit || 300, 1000));
-    const realSym = (market === 'crypto' || symbol === 'PAXGUSDT') ? symbol : symbol === 'GC=F' ? 'PAXGUSDT' : null;
-    if (realSym) {
-      const key = realSym + '|' + tf + '|' + limit;
-      const hit = kCache[key], ttl = Math.min(TF_SEC[tf] * 300, 45000);
-      if (hit && Date.now() - hit.ts < ttl) return hit.v;
+    const key = market + '|' + symbol + '|' + tf + '|' + limit;
+    const ttl = Math.min(TF_SEC[tf] * 250, 20000);
+    const hit = kCache[key];
+    if (hit && Date.now() - hit.ts < ttl) return Promise.resolve(hit.v);
+    if (kPending[key]) return kPending[key];
+    kPending[key] = loadKlines(market, symbol, tf, limit).then(v => { kCache[key] = { ts: Date.now(), v }; return v; }).finally(() => { delete kPending[key]; });
+    return kPending[key];
+  }
+  async function loadKlines(market, symbol, tf, limit) {
+    const isCrypto = market === 'crypto' || symbol === 'PAXGUSDT';
+    let ks = null, source = null;
+    if (isCrypto) {
       try {
-        const arr = await binance(`/api/v3/klines?symbol=${realSym}&interval=${tf}&limit=${limit}`, 8000);
-        const ks = arr.map(k => ({ t: Math.floor(k[0] / 1000), o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] }));
-        if (ks.length) {
-          const v = { ks, source: symbol === 'GC=F' ? 'PAXG (Binance)' : 'Binance', simulated: false };
-          kCache[key] = { ts: Date.now(), v };
-          return v;
-        }
-      } catch (_) { /* fall through to simulation */ }
+        const arr = await binance(`/api/v3/klines?symbol=${symbol}&interval=${tf}&limit=${limit}`, 6000);
+        ks = arr.map(k => ({ t: Math.floor(k[0] / 1000), o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })); source = 'Binance'; mark('binance', true);
+      } catch (e) { mark('binance', false, e); }
+      if (!ks && symbol !== 'PAXGUSDT') { try { ks = (await nobitexKlines(symbol, tf, limit)).slice(-limit); source = 'Nobitex'; } catch (e) { mark('nobitex', false, e); } }
+    } else {
+      try { ks = (await yahooKlines(symbol, tf)).slice(-limit); source = 'Yahoo Finance'; } catch (e) { mark('yahoo', false, e); }
+      if (!ks && symbol === 'GC=F') { try { const arr = await binance(`/api/v3/klines?symbol=PAXGUSDT&interval=${tf}&limit=${limit}`, 6000); ks = arr.map(k => ({ t: Math.floor(k[0] / 1000), o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })); source = 'PAXG (Binance)'; } catch (_) { /* sim */ } }
     }
-    if (market === 'forex') await refreshForex();
+    if (ks && ks.length >= 30) {
+      // align the live candle with the live (Bitpin) price so chart and price header always agree
+      const { q, simulated } = await quote(market, symbol);
+      const last = ks[ks.length - 1];
+      if (!simulated && q.price > 0 && Math.abs(q.price / last.c - 1) < 0.05) { last.c = q.price; last.h = Math.max(last.h, q.price); last.l = Math.min(last.l, q.price); }
+      return { ks, source, simulated: false };
+    }
     const { q } = await quote(market, symbol);
-    const ks = simSeries(symbol, market, tf, limit, q.price);
-    const last = ks[ks.length - 1];
+    const sk = simSeries(symbol, market, tf, limit, q.price);
+    const last = sk[sk.length - 1];
     last.c = q.price; last.h = Math.max(last.h, q.price); last.l = Math.min(last.l, q.price);
-    return { ks, source: 'شبیه‌سازی', simulated: true };
+    return { ks: sk, source: 'شبیه‌سازی', simulated: true };
   }
 
   async function overview(isOpenFn) {
-    const [cm] = await Promise.all([refreshCrypto(), refreshForex()]);
+    await Promise.all([refreshCrypto(), refreshYahoo(), refreshForex()]);
     const out = {};
     for (const m of MARKETS) {
       const res = isOpenFn(m);
@@ -255,15 +417,26 @@ window.Data = (function () {
       for (const a of ASSETS[m]) {
         const { q, source, simulated } = await quote(m, a.symbol);
         assets.push({
-          symbol: a.symbol, name: a.name, display: a.display, market: m, price: q.price, change_24h: q.change_24h,
-          updated_at: q.ts ? new Date(q.ts * 1000).toISOString() : null, source, simulated,
-          open: isOpenFn(m, a.symbol).open,
+          symbol: a.symbol, name: a.name, display: a.display, market: m, price: q.price, price_irt: toIrt(q), change_24h: q.change_24h,
+          updated_at: q.ts ? new Date(q.ts * 1000).toISOString() : null, source, simulated, open: isOpenFn(m, a.symbol).open,
         });
       }
       out[m] = { open: res.open, status: res.status, assets };
     }
     return out;
   }
+  /** Toman price: native Bitpin IRT market when available, otherwise USD price × USDT/IRT rate. */
+  function toIrt(q) { return q.price_irt || (state.irt ? q.price * state.irt : null); }
+  const irtRate = () => state.irt;
+  /** Synchronous last-known quote (no network): used by the global live updater. */
+  function peek(market, symbol) {
+    const e = RQ[rk(market, symbol)] || (symbol === 'PAXGUSDT' ? RQ[rk('crypto', symbol)] : null);
+    if (!e || Date.now() - e.ts > MAX_STALE) return null;
+    return { price: e.q.price, price_irt: toIrt(e.q), change_24h: e.q.change_24h, ts: e.ts, source: e.source };
+  }
+  /** Refresh all real-time sources (each has its own TTL, so calling this often is cheap). */
+  function tick() { return Promise.all([refreshCrypto(), refreshYahoo(), refreshForex()].map(p => p.catch(() => null))); }
+  const getStatus = () => ({ sources: status, irt: state.irt, irtSource: state.irtSource, irtTs: state.irtTs });
 
-  return { ASSETS, MARKETS, TF_SEC, BASE, info, quote, klines, overview, refreshCrypto, hash32, rand, gauss };
+  return { ASSETS, MARKETS, TF_SEC, BASE, info, quote, klines, overview, refreshCrypto, hash32, rand, gauss, marketOf, toIrt, irtRate, getStatus, peek, tick };
 })();

@@ -33,14 +33,14 @@ window.ViewsMarkets = (function () {
     const bx = el.querySelector('#mode-x');
     if (bx) bx.addEventListener('click', () => { API.safeSet('aitrader_banner_off', '1'); el.querySelector('.mode-banner').remove(); });
     await load();
-    timer = setInterval(load, 30000);
+    timer = setInterval(load, 15000);
   }
 
   function modeBanner() {
     if (API.mode !== 'local' || API.safeGet('aitrader_banner_off') === '1') return '';
     return `<div class="mode-banner" role="note"><div>
       <b>حالت مستقل (بدون سرور):</b> همه‌چیز داخل مرورگر شما اجرا می‌شود و کیف پول مجازی، معاملات و ربات‌ها روی همین دستگاه ذخیره می‌شوند.
-      قیمت رمزارزها و PAXG از Binance، فارکس از بانک مرکزی اروپا (ECB) و بقیه بازارها <b>شبیه‌سازی‌شده</b> (با برچسب قرمز) هستند.
+      قیمت رمزارزها از <b>Bitpin</b> (با پشتیبان Binance/Nobitex) و نرخ تومان از بازار تتر Bitpin می‌آید؛ طلا، فارکس و سهام از Yahoo Finance/ECB؛ هر قیمتی که از منبع زنده نیاید <b>شبیه‌سازی‌شده</b> (برچسب قرمز) است.
       ربات‌ها فقط تا وقتی این صفحه باز است کار می‌کنند. برای اجرای ۲۴ ساعته، Backend را نصب و در «تنظیمات» وصل کنید.
       </div><button class="x" id="mode-x" aria-label="بستن">×</button></div>`;
   }
@@ -51,7 +51,7 @@ window.ViewsMarkets = (function () {
     if (!picks.length) return '';
     return `<div class="ticker" aria-label="نوار قیمت">${picks.map(a => `
       <a href="#/asset/${a.market}/${esc(a.symbol)}"><span class="t-sym">${esc(a.display || a.symbol)}</span>
-      <span class="t-px">${F.price(a.price)}</span>${UI.pctBadge(a.change_24h)}</a>`).join('')}</div>`;
+      <span class="t-px">${F.live(a.market, a.symbol, a.price, a.price_irt)}</span>${UI.pctBadge(a.change_24h)}</a>`).join('')}</div>`;
   }
 
   function dashboardHtml(d) {
@@ -65,6 +65,7 @@ window.ViewsMarkets = (function () {
         <div class="dim small">موجودی کل حساب آزمایشی</div>
         <div class="big">${F.money(w.equity)} <span class="pct ${dayCls}">${UI.pctBadge(w.daily_pnl_pct)}</span></div>
         <div class="grid g4 stats">
+          ${UI.stat('ارزش به تومان', w.equity_irt ? F.irt(w.equity_irt) : '—')}
           ${UI.stat('سرمایه اولیه', F.money(w.initial_capital))}
           ${UI.stat('سود/زیان کل', F.money(w.total_pnl), pnlCls)}
           ${UI.stat('بازدهی کل', F.pct(w.return_pct), pnlCls)}
@@ -113,7 +114,7 @@ window.ViewsMarkets = (function () {
           ${(m.top || []).slice(0, 2).map(a => `
             <a class="row between asset-line" href="#/asset/${a.market}/${a.symbol}">
               <span><b>${esc(a.display || a.symbol)}</b> <span class="dim small">${esc(a.name || '')}</span></span>
-              <span class="row gap8"><span>${F.price(a.price)}</span> ${UI.pctBadge(a.change_24h)}</span>
+              <span class="row gap8">${F.live(a.market, a.symbol, a.price, a.price_irt)} ${UI.pctBadge(a.change_24h)}</span>
             </a>`).join('')}
         </div>`).join('')}
       </div>
@@ -164,17 +165,17 @@ window.ViewsMarkets = (function () {
         const body = el.querySelector('#mk-body');
         body.innerHTML = `
           <div class="tbl-wrap"><table class="tbl">
-            <thead><tr><th>دارایی</th><th>قیمت</th><th>تغییر ۲۴س</th><th>به‌روزرسانی</th><th></th></tr></thead>
+            <thead><tr><th>دارایی</th><th>قیمت (دلار/تتر و تومان)</th><th>تغییر ۲۴س</th><th>به‌روزرسانی</th><th></th></tr></thead>
             <tbody>${block.assets.map(a => `
               <tr>
                 <td><a class="link" href="#/asset/${a.market || mk}/${a.symbol}"><b>${esc(a.display || a.symbol)}</b><div class="dim small">${esc(a.name || '')}</div></a></td>
-                <td>${F.price(a.price)} ${a.simulated ? '<span class="badge sim" title="این قیمت از منبع واقعی نیست">شبیه‌سازی</span>' : ''}</td>
+                <td>${F.live(a.market || mk, a.symbol, a.price, a.price_irt)} ${a.simulated ? '<span class="badge sim" title="این قیمت از منبع واقعی نیست">شبیه‌سازی</span>' : ''}</td>
                 <td>${UI.pctBadge(a.change_24h)}</td>
                 <td class="dim small">${F.ago(a.updated_at)}</td>
-                <td class="row gap8">
+                <td><div class="row gap8">
                   <button class="btn small buy" data-side="buy" data-sym="${esc(a.symbol)}" ${a.open === false ? 'disabled title="بازار بسته است"' : ''}>خرید</button>
                   <button class="btn small sell" data-side="sell" data-sym="${esc(a.symbol)}" ${a.open === false ? 'disabled title="بازار بسته است"' : ''}>فروش</button>
-                </td>
+                </div></td>
               </tr>`).join('')}</tbody></table></div>`;
         body.querySelectorAll('button[data-side]').forEach(b => b.addEventListener('click', async () => {
           let cash = null;
@@ -196,7 +197,7 @@ window.ViewsMarkets = (function () {
       <div class="tabs" id="mk-tabs"></div>
       <div id="mk-body">${UI.loading()}</div>`;
     await load();
-    timer = setInterval(load, 30000);
+    timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 10000);
   }
 
   // ================= ASSET DETAIL =================
@@ -243,7 +244,7 @@ window.ViewsMarkets = (function () {
       <div id="as-body">${UI.loading()}</div>`;
 
     await loadDetail();
-    const refresher = setInterval(() => { if (document.visibilityState === 'visible' && !document.querySelector('.modal-wrap')) loadDetail(); }, 45000);
+    const refresher = setInterval(() => { if (document.visibilityState === 'visible' && !document.querySelector('.modal-wrap')) loadDetail(); }, 20000);
     cleanup.push(() => clearInterval(refresher));
 
     function assetHtml(d, tfv) {
@@ -260,10 +261,11 @@ window.ViewsMarkets = (function () {
         <div class="row between wrap">
           <div>
             <div class="big">${esc(d.display || d.symbol)} <span class="dim">${esc(d.name || '')}</span></div>
-            <div class="dim small">${F.market(d.market)} • منبع: ${esc(d.source || '—')} ${d.simulated ? '<span class="badge sim">شبیه‌سازی</span>' : ''} • ${UI.marketStatus(d.market_open, d.market_status)}</div>
+            <div class="dim small">${F.market(d.market)} • قیمت: ${esc(d.price_source || d.source || '—')} ${d.price_simulated ? '<span class="badge sim">شبیه‌سازی</span>' : ''} • نمودار: ${esc(d.source || '—')} ${d.simulated && !d.price_simulated ? '<span class="badge sim">شبیه‌سازی</span>' : ''} • ${UI.marketStatus(d.market_open, d.market_status)}</div>
           </div>
           <div class="ta-l">
-            <div class="big ${up ? 'up' : 'down'}">${F.price(d.price)} ${UI.pctBadge(d.change_24h)}</div>
+            <div class="big ${up ? 'up' : 'down'}">${F.live(d.market, d.symbol, d.price, d.price_irt)} ${UI.pctBadge(d.change_24h)}</div>
+            ${d.irt_rate ? `<div class="dim small">نرخ تتر: ${F.irt(d.irt_rate)} • ${esc(d.irt_source || '')}</div>` : ''}
             <div class="stamp">${stamp('asset')}</div>
           </div>
         </div>

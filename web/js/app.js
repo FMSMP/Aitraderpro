@@ -109,6 +109,39 @@
     }
   });
 
+  // ---- global live price updater: every few seconds refresh all [data-live] elements in place ----
+  let liveBusy = false;
+  const lastPx = {};
+  async function liveTick() {
+    if (liveBusy || document.visibilityState !== 'visible' || !window.Data) return;
+    const els = document.querySelectorAll('[data-live]');
+    liveBusy = true;
+    try {
+      if (els.length) await Data.tick();
+      els.forEach(el => {
+        const [m, sym] = el.dataset.live.split('|');
+        const p = Data.peek(m, sym);
+        if (!p || !(p.price > 0)) return;
+        const u = el.querySelector('.px-usd'), t = el.querySelector('.px-irt');
+        const old = lastPx[el.dataset.live];
+        if (u) u.innerHTML = F.price(p.price) + (u.querySelector('i') ? ' <i>$</i>' : '');
+        if (t) t.textContent = p.price_irt ? F.irt(p.price_irt) : '—';
+        if (old != null && old !== p.price) { el.classList.remove('flash-up', 'flash-down'); void el.offsetWidth; el.classList.add(p.price > old ? 'flash-up' : 'flash-down'); }
+      });
+      els.forEach(el => { const p = Data.peek(...el.dataset.live.split('|')); if (p) lastPx[el.dataset.live] = p.price; });
+      srcChip();
+    } catch (_) { /* keep ticking */ } finally { liveBusy = false; }
+  }
+  function srcChip() {
+    const el = document.getElementById('src-chip');
+    if (!el || !window.Data) return;
+    const st = Data.getStatus(), s = st.sources || {};
+    const live = ['bitpin', 'binance', 'nobitex', 'yahoo'].filter(k => s[k] && s[k].ok && Date.now() - s[k].ts < 120000);
+    el.className = 'src-chip ' + (live.length ? 'ok' : 'sim');
+    el.textContent = live.length ? 'زنده: ' + live.map(k => ({ bitpin: 'Bitpin', binance: 'Binance', nobitex: 'Nobitex', yahoo: 'Yahoo' })[k]).join(' + ') : 'منبع زنده در دسترس نیست';
+    el.title = st.irt ? 'نرخ تتر: ' + F.irt(st.irt) + ' (' + (st.irtSource || '') + ')' : 'نرخ تتر هنوز دریافت نشده';
+  }
+
   async function boot() {
     const stored = API.safeGet('aitrader_light');
     const prefLight = stored === null ? !!(window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches) : stored === '1';
@@ -122,6 +155,8 @@
     API.startHealthLoop();
     connDot(API.state.online === true);
     window.addEventListener('hashchange', route);
+    setInterval(liveTick, 3000);
+    setInterval(srcChip, 5000);
     await route();
     document.getElementById('theme-btn').addEventListener('click', () => {
       const light = !document.body.classList.contains('light');

@@ -36,6 +36,19 @@ window.F = (function () {
     fa, parseIso,
     money(v, suffix) { return fa(grouped(v, 2)) + (suffix === undefined ? ' $' : suffix); },
     price(v) { return fa(grouped(v)); },
+    irt(v) {
+      if (v == null || isNaN(v) || v <= 0) return '—';
+      const d = v >= 1000 ? 0 : v >= 10 ? 1 : 3;
+      return fa(grouped(v, d)) + ' تومان';
+    },
+    /** price in USD(T) + Toman; carries data-live so the global updater keeps it fresh */
+    live(market, symbol, usd, irt, opts) {
+      opts = opts || {};
+      const px = (market ? ' data-live="' + market + '|' + String(symbol).replace(/"/g, '') + '"' : '');
+      const irtTxt = irt ? F.irt(irt) : '—';
+      return '<span class="px2"' + px + '><b class="px-usd">' + fa(grouped(usd)) + (opts.noSuffix ? '' : ' <i>$</i>') + '</b>' +
+        '<span class="px-irt">' + irtTxt + '</span></span>';
+    },
     qty(v) { return fa(grouped(v, 4)); },
     num(v, d) { return fa(grouped(v, d)); },
     pct(v, signed) {
@@ -73,7 +86,7 @@ window.F = (function () {
     side(s) { return s === 'long' ? 'خرید' : s === 'short' ? 'فروش شورت' : '—'; },
     market(m) { return ({ crypto: 'ارز دیجیتال', gold: 'طلا و فلزات', forex: 'فارکس', stocks: 'سهام' })[m] || (m || '—'); },
     tf(t) { return ({ '1m': '۱ دقیقه', '5m': '۵ دقیقه', '15m': '۱۵ دقیقه', '30m': '۳۰ دقیقه', '1h': '۱ ساعته', '4h': '۴ ساعته', '1d': 'روزانه' })[t] || (t || '—'); },
-    strategy(s) { return ({ scalping: 'اسکالپ', day: 'معاملات روزانه', swing: 'سوینگ' })[s] || (s || '—'); },
+    strategy(s) { return ({ smart: 'هوشمند (ترکیبی)', scalping: 'اسکالپ', day: 'معاملات روزانه', swing: 'سوینگ' })[s] || (s || '—'); },
     pair(sym, market) {
       if (!sym) return '—';
       const a = window.Data && Data.info(market, sym);

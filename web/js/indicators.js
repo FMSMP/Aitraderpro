@@ -80,7 +80,14 @@ window.TA = (function () {
   }
 
   /** @param {{t:number,o:number,h:number,l:number,c:number,v:number}[]} ks */
+  const _memo = new WeakMap();
+  /** memoised per klines array (the data layer caches those arrays) */
   function addIndicators(ks) {
+    let r = _memo.get(ks);
+    if (!r || r.n !== ks.length || r.lastC !== ks[ks.length - 1].c) { r = computeIndicators(ks); r.lastC = ks[ks.length - 1].c; _memo.set(ks, r); }
+    return r;
+  }
+  function computeIndicators(ks) {
     const t = ks.map(k => k.t), o = ks.map(k => k.o), h = ks.map(k => k.h), l = ks.map(k => k.l), c = ks.map(k => k.c), v = ks.map(k => k.v);
     const d = { n: ks.length, t, o, h, l, c, v };
     d.ema9 = ema(c, 9); d.ema21 = ema(c, 21); d.ema20 = ema(c, 20); d.ema50 = ema(c, 50); d.ema200 = ema(c, 200);
@@ -257,6 +264,7 @@ window.TA = (function () {
 
   // ---------------- strategies ----------------
   const STRATEGIES = {
+    smart: { key: 'smart', name_fa: 'هوشمند (ترکیب چند اندیکاتور)', tf: '1h', tp_atr: 2.0, sl_atr: 1.2, max_hold: 40, min_quality: 60, trail: true },
     scalping: { key: 'scalping', name_fa: 'اسکالپ (کوتاه‌مدت)', tf: '15m', tp_atr: 1.0, sl_atr: 0.8, max_hold: 24, min_quality: 58 },
     day: { key: 'day', name_fa: 'معاملات روزانه', tf: '1h', tp_atr: 1.5, sl_atr: 1.0, max_hold: 32, min_quality: 55 },
     swing: { key: 'swing', name_fa: 'سوینگ (چندروزه)', tf: '4h', tp_atr: 3.0, sl_atr: 1.5, max_hold: 60, min_quality: 52 },
@@ -281,7 +289,30 @@ window.TA = (function () {
     const adx = ok(d.adx[i]) ? d.adx[i] : 12, rsiV = ok(d.rsi[i]) ? d.rsi[i] : 50;
     const volOk = ok(d.vol_z[i]) && d.vol_z[i] > 0;
     let buy = false, sell = false;
-    if (strat.key === 'scalping') {
+    if (strat.key === 'smart') {
+      // multi-factor confluence: trend + momentum + mean-reversion + breakout + volume
+      let sc = 0; const why = [];
+      const e20 = d.ema20[i], e50 = d.ema50[i], e200 = d.ema200[i];
+      if (e20 > e50) sc += 14; else sc -= 14;
+      if (e50 > e200) sc += 14; else sc -= 14;
+      if (price > e200) sc += 8; else sc -= 8;
+      const h0 = d.macd_hist[i], h1 = d.macd_hist[i - 1];
+      if (ok(h0) && ok(h1)) { if (h0 > 0 && h0 >= h1) sc += 12; else if (h0 < 0 && h0 <= h1) sc -= 12; }
+      if (rsiV > 50 && rsiV < 70) sc += 6; else if (rsiV < 50 && rsiV > 30) sc -= 6;
+      const lo = d.bb_lower[i], up = d.bb_upper[i];
+      if (ok(lo) && price <= lo * 1.002 && rsiV < 36) { sc += 24; why.push('برگشت از کف باند بولینگر با RSI اشباع فروش'); }
+      if (ok(up) && price >= up * 0.998 && rsiV > 64) { sc -= 24; why.push('برگشت از سقف باند بولینگر با RSI اشباع خرید'); }
+      let hh = -Infinity, ll = Infinity;
+      for (let j = Math.max(0, i - 20); j < i; j++) { hh = Math.max(hh, d.h[j]); ll = Math.min(ll, d.l[j]); }
+      const vz = ok(d.vol_z[i]) ? d.vol_z[i] : 0;
+      if (price > hh && vz > 0.5) { sc += 16; why.push('شکست سقف ۲۰ کندل با حجم تأییدکننده'); }
+      if (price < ll && vz > 0.5) { sc -= 16; why.push('شکست کف ۲۰ کندل با حجم تأییدکننده'); }
+      const sk = d.stoch_k[i], sd2 = d.stoch_d[i];
+      if (ok(sk) && ok(sd2)) { if (sk < 25 && sk > sd2) sc += 8; if (sk > 75 && sk < sd2) sc -= 8; }
+      buy = sc >= 44; sell = sc <= -44;
+      if (buy || sell) reasons.push(`امتیاز همگرایی چند عامل: ${sc > 0 ? '+' : ''}${sc.toFixed(0)} (آستانه ±۴۴)`, ...why);
+      if (buy || sell) q += Math.min(14, (Math.abs(sc) - 44) * 0.5);
+    } else if (strat.key === 'scalping') {
       const sk = d.stoch_k[i], sd = d.stoch_d[i];
       buy = (recent(j => crossedUp(d.rsi9, j, 30), i, 3) || (sk < 30 && sk > sd)) && d.ema9[i] > d.ema21[i] && adx >= 18;
       sell = (recent(j => crossedDown(d.rsi9, j, 70), i, 3) || (sk > 70 && sk < sd)) && d.ema9[i] < d.ema21[i] && adx >= 18;

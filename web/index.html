@@ -52,7 +52,7 @@
     <span class="brand-t"><b>AI Trader Pro</b><small>معامله‌گر هوشمند چندبازاری</small></span>
   </a>
   <div class="hdr-left">
-    <span id="hdr-clock" class="clock"></span>
+    <span id="src-chip" class="src-chip" role="status"></span><span id="hdr-clock" class="clock"></span>
     <div class="conn" role="status" aria-live="polite"><span id="conn-dot" class="conn-dot"></span><span id="conn-label" class="small dim">در حال بررسی اتصال…</span></div>
     <button id="theme-btn" class="icon-btn show" aria-label="تغییر تم روشن/تیره" title="تغییر تم">
       <svg class="ic" aria-hidden="true"><use href="#i-theme"/></svg>
@@ -61,14 +61,15 @@
 </header>
 
 <div class="layout">
+  <div id="backdrop" class="backdrop"></div>
   <aside class="nav" id="nav" aria-label="منوی اصلی"></aside>
   <main id="main" class="view" tabindex="-1"></main>
 </div>
-<div id="backdrop" class="backdrop"></div>
+
 
 <footer class="ftr">
   <div>AI Trader Pro — نسخه ۲٫۰ • معاملات فقط آزمایشی با پول مجازی؛ هیچ سفارش واقعی، واریز یا برداشتی انجام نمی‌شود.</div>
-  <div class="dim small">منابع داده: Binance (رمزارز و PAXG) • ECB/Frankfurter (فارکس) • سایر بازارها در حالت مستقل شبیه‌سازی‌شده و دارای برچسب «شبیه‌سازی» هستند • تحلیل‌ها توصیه سرمایه‌گذاری نیست و هیچ تضمین سودی وجود ندارد.</div>
+  <div class="dim small">منابع داده: Bitpin (رمزارز و نرخ تومان/تتر) • Binance/Nobitex (پشتیبان و کندل) • Yahoo Finance و ECB (طلا، فارکس، سهام) • هر قیمتی که از منبع زنده نیاید با برچسب «شبیه‌سازی» مشخص می‌شود • تحلیل‌ها توصیه سرمایه‌گذاری نیست و هیچ تضمین سودی وجود ندارد.</div>
 </footer>
 
 

@@ -9,10 +9,10 @@ window.Local = (function () {
   const SLIP = { crypto: 5, gold: 3, forex: 1, stocks: 3 };
   const TFS = ['1m', '5m', '15m', '30m', '1h', '4h', '1d'];
   const TF_FA = { '1m': '۱ دقیقه', '5m': '۵ دقیقه', '15m': '۱۵ دقیقه', '30m': '۳۰ دقیقه', '1h': '۱ ساعته', '4h': '۴ ساعته', '1d': 'روزانه' };
-  const STRATEGY_FA = { scalping: 'اسکالپ', day: 'معاملات روزانه', swing: 'سوینگ (چندروزه)' };
+  const STRATEGY_FA = { smart: 'هوشمند (ترکیبی)', scalping: 'اسکالپ', day: 'معاملات روزانه', swing: 'سوینگ (چندروزه)' };
   const MARKET_FA = { crypto: 'ارز دیجیتال', gold: 'طلا و فلزات', forex: 'فارکس', stocks: 'سهام' };
   const TTL_H = { '15m': 4, '30m': 6, '1h': 12, '4h': 24, '1d': 48, '1m': 1, '5m': 2 };
-  const VERSION = '2.0.0-standalone';
+  const VERSION = '3.0.0-standalone';
 
   function httpErr(status, fa) { const e = new Error(fa); e.status = status; e.fa = fa; e.detail = fa; return e; }
   const iso = (ms) => new Date(ms == null ? Date.now() : ms).toISOString();
@@ -253,6 +253,18 @@ window.Local = (function () {
         const { q, simulated } = await Data.quote(p.market, p.symbol);
         if (!!p.sim !== simulated || !(q.price > 0)) continue;
         const m = q.price;
+        // trailing stop + breakeven for bots whose strategy asks for it (locks in profit as price moves our way)
+        const bt = p.bot_id && S.bots.find(b => b.id === p.bot_id);
+        if (bt && STRAT[bt.strategy] && STRAT[bt.strategy].trail && p.sl_price) {
+          if (!p.risk0) p.risk0 = Math.abs(p.entry_price - p.sl_price);
+          const R = p.risk0, dir = p.side === 'long' ? 1 : -1, gain = (m - p.entry_price) * dir;
+          if (R > 0) {
+            let ns = null;
+            if (gain >= 1.5 * R) ns = m - dir * 0.8 * R;
+            else if (gain >= 1.0 * R) ns = p.entry_price + dir * 0.1 * R;
+            if (ns != null && ((dir > 0 && ns > p.sl_price) || (dir < 0 && ns < p.sl_price))) { p.sl_price = ns; save(); }
+          }
+        }
         if (p.side === 'long') {
           if (p.tp_price && m >= p.tp_price) await closePosition(p, 'tp', p.tp_price);
           else if (p.sl_price && m <= p.sl_price) await closePosition(p, 'sl', p.sl_price);
@@ -349,9 +361,22 @@ window.Local = (function () {
   function predictProb(market, symbol, tf, d) {
     const m = S.models[market + '|' + symbol + '|' + tf];
     if (!m) return null;
+    // a model that is no better than a coin-flip out of sample must not influence signals
+    if (m.metrics.test_auc != null && m.metrics.test_auc < 0.52) return null;
     const x = featureRow(d, d.n - 1);
     if (!x.every(Number.isFinite)) return null;
     return { prob_up: r2(predictRaw(m.model, x), 3), horizon_bars: m.horizon, test_auc: m.metrics.test_auc, test_accuracy: m.metrics.test_accuracy, n_samples: m.metrics.n_samples, note: m.metrics.note };
+  }
+
+  // auto-(re)training in the background: first use, then every 6 hours, only on real data
+  const training = {};
+  function autoTrain(market, symbol, tf, simulated) {
+    if (simulated) return;
+    const key = market + '|' + symbol + '|' + tf, m = S.models[key];
+    if (training[key] || (m && Date.now() - new Date(m.trained_at).getTime() < 6 * 3600000)) return;
+    if (Object.keys(training).length >= 2) return;
+    training[key] = true;
+    setTimeout(() => { trainModel(market, symbol, tf).catch(() => null).finally(() => { delete training[key]; }); }, 300);
   }
 
   // ======================= analysis / asset detail =======================
@@ -366,15 +391,16 @@ window.Local = (function () {
     const trend = TA.detectTrend(d), vol = TA.volatilityRegime(d), regime = TA.classifyRegime(trend, vol, trend.adx);
     const levels = TA.findLevels(d), patterns = TA.candlePatterns(d), volume = TA.volumeAnalysis(d);
     const mtfDetails = {};
-    for (const tf2 of ['1h', '4h', '1d']) {
+    await Promise.all(['1h', '4h', '1d'].map(async tf2 => {
       try {
         const k2 = await Data.klines(market, symbol, tf2, 260);
         if (k2.ks.length >= 220) mtfDetails[tf2] = TA.detectTrend(TA.addIndicators(k2.ks)).direction;
       } catch (_) { /* best effort */ }
-    }
+    }));
     if (!mtfDetails[tf]) mtfDetails[tf] = trend.direction;
     const mtf = TA.multiTimeframe(mtfDetails);
     const prob = predictProb(market, symbol, tf, d);
+    autoTrain(market, symbol, tf, !!(kl.simulated || qsim));
     const mh = isOpen(market, symbol);
     const parts = [];
     parts.push(trend.direction !== 'range' ? `روند غالب ${TA.TF_DIR_FA[trend.direction]} است (قدرت ${trend.strength.toFixed(0)} از ۱۰۰).` : 'بازار در وضعیت رنج و بدون روند مشخص است.');
@@ -386,8 +412,8 @@ window.Local = (function () {
       .map(s => ({ id: s.id, type: s.type, quality: s.quality, timeframe: s.timeframe, status: sigStatus(s), created_at: s.created_at }));
     return {
       symbol, market, name: inf.name, display: inf.display, market_open: mh.open, market_status: mh.status,
-      price: q.price, change_24h: q.change_24h, high_24h: q.high_24h, low_24h: q.low_24h, volume_24h: q.volume_24h,
-      source: kl.source || source, simulated: !!(kl.simulated || qsim), timeframe: tf, timeframe_fa: TF_FA[tf],
+      price: q.price, price_irt: Data.toIrt(q), irt_rate: Data.irtRate(), irt_source: (Data.getStatus().irtSource || ''), change_24h: q.change_24h, high_24h: q.high_24h, low_24h: q.low_24h, volume_24h: q.volume_24h,
+      source: kl.source || source, price_source: source, price_simulated: !!qsim, simulated: !!(kl.simulated || qsim), timeframe: tf, timeframe_fa: TF_FA[tf],
       candles: kl.ks.slice(from).map(k => [k.t, k.o, k.h, k.l, k.c, k.v]),
       indicators: {
         ema20: sl('ema20'), ema50: sl('ema50'), bb_upper: sl('bb_upper'), bb_lower: sl('bb_lower'), vwap: sl('vwap'),
@@ -690,7 +716,7 @@ window.Local = (function () {
       top: ov[m].assets.filter(a => a.price && a.change_24h != null).sort((a, b) => b.change_24h - a.change_24h).slice(0, 4),
     }));
     const keys = ['cash', 'equity', 'initial_capital', 'total_pnl', 'total_pnl_pct', 'daily_pnl', 'daily_pnl_pct', 'return_pct', 'open_positions', 'closed_trades', 'wins', 'losses', 'win_rate', 'unrealized_pnl'];
-    const wl = {}; keys.forEach(k => { wl[k] = w[k]; });
+    const wl = {}; keys.forEach(k => { wl[k] = w[k]; }); wl.equity_irt = Data.irtRate() ? w.equity * Data.irtRate() : null;
     return { wallet: wl, equity_curve: w.equity_curve.slice(-300), bots: S.bots.map(botDict), running_bots: S.bots.filter(b => b.enabled).length,
       opportunities: sigs, movers, recent_trades: w.history.slice(0, 8), emergency_stop: S.emergency };
   });

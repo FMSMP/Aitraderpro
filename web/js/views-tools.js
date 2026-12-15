@@ -226,7 +226,7 @@ window.ViewsTools = (function () {
           <label><span class="small dim">تایم‌فریم</span>
             <select id="bt2-tf">${['15m','30m','1h','4h','1d'].map(t => `<option value="${t}" ${t === tf ? 'selected' : ''}>${F.tf(t)}</option>`).join('')}</select></label>
           <label><span class="small dim">استراتژی</span>
-            <select id="bt2-st">${['scalping','day','swing'].map(s => `<option value="${s}" ${s === strategy ? 'selected' : ''}>${F.strategy(s)}</option>`).join('')}</select></label>
+            <select id="bt2-st">${['smart','scalping','day','swing'].map(s => `<option value="${s}" ${s === strategy ? 'selected' : ''}>${F.strategy(s)}</option>`).join('')}</select></label>
           <label><span class="small dim">سرمایه</span><input id="bt2-cap" type="number" value="10000"></label>
           <label><span class="small dim">ریسک ٪</span><input id="bt2-risk" type="number" step="0.05" value="0.75"></label>
           <label><span class="small dim">تعداد کندل</span><input id="bt2-bars" type="number" value="800"></label>
@@ -235,7 +235,7 @@ window.ViewsTools = (function () {
           <button class="btn" id="bt2-run">▶ اجرای بک‌تست</button>
           <button class="btn ghost" id="bt2-cmp">مقایسه هر سه استراتژی</button>
         </div>
-        <div class="dim small">${API.mode === 'local' ? 'بک‌تست روی کندل‌های واقعی Binance (رمزارز/PAXG) اجرا می‌شود؛ برای سایر بازارها داده شبیه‌سازی‌شده است و نتیجه با برچسب قرمز مشخص می‌شود.' : 'بک‌تست فقط روی داده واقعی اجرا می‌شود؛ اگر منبع واقعی در دسترس نباشد، خطا می‌گیرید (نه داده شبیه‌سازی).'}</div>
+        <div class="dim small">${API.mode === 'local' ? 'بک‌تست روی کندل‌های واقعی (Binance/Nobitex برای رمزارز، Yahoo برای بقیه) اجرا می‌شود؛ برای سایر بازارها داده شبیه‌سازی‌شده است و نتیجه با برچسب قرمز مشخص می‌شود.' : 'بک‌تست فقط روی داده واقعی اجرا می‌شود؛ اگر منبع واقعی در دسترس نباشد، خطا می‌گیرید (نه داده شبیه‌سازی).'}</div>
       </div>
       <div id="bt2-result"></div>
       <div id="bt2-runs" class="mt16"></div>`;
@@ -430,7 +430,10 @@ window.ViewsTools = (function () {
         <div class="card">
           <h3>درباره و مسئولیت‌ها</h3>
           <p class="dim small">AI Trader Pro — نسخه ۲٫۰. معاملات فقط با پول مجازی انجام می‌شود؛ هیچ سفارش واقعی، واریز یا برداشت وجود ندارد و هیچ اتصالی به حساب واقعی شما برقرار نمی‌شود.</p>
-          <p class="dim small">منابع: Binance (رمزارز، PAXG) • ECB/Frankfurter (فارکس) • حالت سرور: Bitpin/Yahoo • اخبار: ایرنا، ایسنا، اقتصادآنلاین، دنیای اقتصاد، کویین‌تلگراف. تحلیل‌ها توصیه سرمایه‌گذاری نیست و هیچ تضمین سودی وجود ندارد.</p>
+          <div class="dim small" id="diag">${(() => { const st = Data.getStatus(); const nm = { bitpin: 'Bitpin', binance: 'Binance', nobitex: 'Nobitex', yahoo: 'Yahoo Finance', ecb: 'ECB' };
+            return '<b>وضعیت منابع داده:</b> ' + Object.keys(nm).map(k => { const x = st.sources[k]; return '<span class="badge ' + (x ? (x.ok ? 'up' : 'down') : 'neutral') + '">' + nm[k] + ': ' + (x ? (x.ok ? 'متصل' : 'قطع') : 'بدون درخواست') + '</span>'; }).join(' ') +
+            '<br>نرخ تتر: ' + (st.irt ? F.irt(st.irt) + ' — ' + esc(st.irtSource || '') : 'نامشخص'); })()}</div>
+          <p class="dim small">منابع: Bitpin (رمزارز و نرخ تومان)، Binance/Nobitex (پشتیبان)، Yahoo Finance و ECB (طلا/فارکس/سهام) • اخبار: ایرنا، ایسنا، اقتصادآنلاین، دنیای اقتصاد، کویین‌تلگراف. تحلیل‌ها توصیه سرمایه‌گذاری نیست و هیچ تضمین سودی وجود ندارد.</p>
         </div>
       </div>`;
 

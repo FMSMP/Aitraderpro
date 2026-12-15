@@ -96,7 +96,7 @@ window.ViewsTrading = (function () {
           <label class="grow"><span class="small dim">تایم‌فریم</span>
             <select id="gn-tf">${['15m','30m','1h','4h','1d'].map(t => `<option value="${t}" ${t === '1h' ? 'selected' : ''}>${F.tf(t)}</option>`).join('')}</select></label>
           <label class="grow"><span class="small dim">استراتژی</span>
-            <select id="gn-st">${['scalping','day','swing'].map(s => `<option value="${s}">${F.strategy(s)}</option>`).join('')}</select></label>
+            <select id="gn-st">${['smart','scalping','day','swing'].map(s => `<option value="${s}">${F.strategy(s)}</option>`).join('')}</select></label>
         </div>
         <div class="msg err" id="gn-err" style="display:none"></div>
         <div class="row gap end"><button class="btn ghost" data-close>انصراف</button><button class="btn" id="gn-go">تولید سیگنال</button></div>`);
@@ -177,7 +177,7 @@ window.ViewsTrading = (function () {
         <label><span class="small dim">نام ربات</span><input id="be-name" value="${esc(b.name)}"></label>
         <div class="row gap">
           <label class="grow"><span class="small dim">استراتژی</span>
-            <select id="be-st">${['scalping','day','swing'].map(s => `<option value="${s}" ${b.strategy === s ? 'selected' : ''}>${F.strategy(s)}</option>`).join('')}</select></label>
+            <select id="be-st">${['smart','scalping','day','swing'].map(s => `<option value="${s}" ${b.strategy === s ? 'selected' : ''}>${F.strategy(s)}</option>`).join('')}</select></label>
           <label class="grow"><span class="small dim">بازار</span>
             <select id="be-mk">${['crypto','gold','forex','stocks'].map(k => `<option value="${k}" ${b.market === k ? 'selected' : ''}>${F.market(k)}</option>`).join('')}</select></label>
           <label class="grow"><span class="small dim">تایم‌فریم</span>
@@ -321,6 +321,7 @@ window.ViewsTrading = (function () {
         <div class="card hero">
           <div class="dim small">ارزش کل دارایی (مجازی — پول واقعی نیست)</div>
           <div class="big">${F.money(w.equity)} <span class="pct ${cls}">${UI.pctBadge(w.return_pct)}</span></div>
+          ${Data.irtRate() ? `<div class="dim small">≈ ${F.irt(w.equity * Data.irtRate())}</div>` : ''}
           <div class="grid g4 stats">
             ${UI.stat('نقدی', F.money(w.cash))}
             ${UI.stat('سود باز', F.money(w.unrealized_pnl), (w.unrealized_pnl || 0) >= 0 ? 'up' : 'down')}
@@ -340,7 +341,7 @@ window.ViewsTrading = (function () {
             <div class="grid g4 stats mt8">
               ${UI.stat('حجم', F.qty(h.qty))}
               ${UI.stat('قیمت ورود', F.price(h.entry_price))}
-              ${UI.stat('قیمت فعلی', F.price(h.mark_price))}
+              ${UI.stat('قیمت فعلی', F.live(h.market, h.symbol, h.mark_price, Data.irtRate() ? h.mark_price * Data.irtRate() : null))}
               ${UI.stat('سود/زیان باز', F.money(h.unrealized_pnl), (h.unrealized_pnl || 0) >= 0 ? 'up' : 'down')}
             </div>
             <div class="dim small mt8">حد سود: ${F.price(h.tp_price)} • حد ضرر: ${F.price(h.sl_price)} • ورود: ${F.time(h.entry_time)}</div>
